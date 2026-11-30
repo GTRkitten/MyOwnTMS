@@ -39,6 +39,7 @@ from src.services.gitlab_issue_codec import (
     replace_managed_block,
     serialize_managed_block,
 )
+from src.services.gitlab_issue_url import is_safe_issue_web_url, same_origin
 from src.services.gitlab_project_service import (
     GitLabManagedLabelsMissingError,
     GitLabProjectService,
@@ -238,17 +239,6 @@ def _read_validated_image(attachment: Attachment) -> tuple[bytes, str, str, str]
     if actual_type != expected_type:
         raise PublishValidationError("Attachment extension does not match its content")
     return content, actual_type, hashlib.sha256(content).hexdigest(), _safe_upload_name(attachment)
-
-
-def _origin(url: str) -> tuple[str, str, int] | None:
-    try:
-        parsed = urlsplit(url)
-        port = parsed.port
-    except (TypeError, ValueError):
-        return None
-    if not parsed.scheme or not parsed.hostname:
-        return None
-    return parsed.scheme.lower(), parsed.hostname.lower(), port or (443 if parsed.scheme.lower() == "https" else 80)
 
 
 def _parse_datetime(value: Any) -> datetime:
@@ -517,7 +507,7 @@ class GitLabPublishService:
             raise PublishValidationError("The GitLab project is not active and private")
         if project.labels_ready_at is None:
             raise PublishValidationError("The GitLab project labels are not ready")
-        if _origin(project.web_url) != _origin(self._client.origin):
+        if not same_origin(project.web_url, self._client.origin):
             raise PublishValidationError(
                 "The GitLab project belongs to a different configured origin"
             )
@@ -753,15 +743,11 @@ class GitLabPublishService:
             or state not in {"opened", "closed"}
         ):
             raise PublishRemoteResponseError("GitLab Issue metadata is invalid")
-        expected_path = f"{urlsplit(project.web_url).path.rstrip('/')}/-/issues/{iid}"
-        parsed_url = urlsplit(web_url)
-        if (
-            _origin(web_url) != _origin(self._client.origin)
-            or parsed_url.username is not None
-            or parsed_url.password is not None
-            or parsed_url.path.rstrip("/") != expected_path
-            or parsed_url.query
-            or parsed_url.fragment
+        if not is_safe_issue_web_url(
+            web_url,
+            project_web_url=project.web_url,
+            issue_iid=iid,
+            expected_origin=self._client.origin,
         ):
             raise PublishRemoteResponseError("GitLab Issue URL is invalid")
         return _RemoteIssue(

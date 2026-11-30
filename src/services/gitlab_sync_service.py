@@ -6,7 +6,6 @@ import json
 from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from typing import Any, Mapping
-from urllib.parse import urlsplit
 
 from sqlalchemy.orm import Session
 
@@ -27,6 +26,7 @@ from src.services.gitlab_issue_codec import (
     parse_managed_document,
     replace_managed_block,
 )
+from src.services.gitlab_issue_url import is_safe_issue_web_url
 
 
 SYNC_FIELD_NAMES = (
@@ -343,18 +343,6 @@ def _parse_datetime(value: Any) -> datetime:
     return parsed.astimezone(timezone.utc).replace(tzinfo=None)
 
 
-def _origin(url: str) -> tuple[str, str, int] | None:
-    try:
-        parsed = urlsplit(url)
-        port = parsed.port
-    except (TypeError, ValueError):
-        return None
-    if not parsed.scheme or not parsed.hostname:
-        return None
-    scheme = parsed.scheme.lower()
-    return scheme, parsed.hostname.lower(), port or (443 if scheme == "https" else 80)
-
-
 def _remote_values(labels: tuple[str, ...], state: str) -> dict[str, str]:
     folded = [label.casefold() for label in labels]
     if folded.count("myowntms") != 1:
@@ -491,6 +479,7 @@ class GitLabSyncService:
             action = "none"
             sync_state = "synced"
         binding.sync_state = sync_state
+        binding.issue_web_url = remote.web_url
         binding.last_error_type = None
         binding.last_error_http_status = None
         binding.last_error_request_id = None
@@ -652,6 +641,7 @@ class GitLabSyncService:
         )
         self._apply_local(bug, desired)
         binding.remote_updated_at = verified.updated_at
+        binding.issue_web_url = verified.web_url
         binding.base_snapshot = _snapshot_json(
             desired, desired_attachments
         )
@@ -721,18 +711,24 @@ class GitLabSyncService:
             or state not in {"opened", "closed"}
         ):
             raise SyncRemoteStateError("GitLab Issue metadata is invalid")
-        expected_path = f"{urlsplit(project.web_url).path.rstrip('/')}/-/issues/{iid}"
-        parsed_url = urlsplit(web_url)
         if (
             issue_id != binding.issue_id
             or iid != binding.issue_iid
-            or (binding.issue_web_url is not None and web_url != binding.issue_web_url)
-            or _origin(web_url) != _origin(self._client.origin)
-            or parsed_url.username is not None
-            or parsed_url.password is not None
-            or parsed_url.path.rstrip("/") != expected_path
-            or parsed_url.query
-            or parsed_url.fragment
+            or not is_safe_issue_web_url(
+                web_url,
+                project_web_url=project.web_url,
+                issue_iid=iid,
+                expected_origin=self._client.origin,
+            )
+            or (
+                binding.issue_web_url is not None
+                and not is_safe_issue_web_url(
+                    binding.issue_web_url,
+                    project_web_url=project.web_url,
+                    issue_iid=iid,
+                    expected_origin=self._client.origin,
+                )
+            )
         ):
             raise SyncRemoteStateError("GitLab Issue identity is invalid")
         try:
@@ -825,7 +821,6 @@ class GitLabSyncService:
         return (
             left.issue_id == right.issue_id
             and left.issue_iid == right.issue_iid
-            and left.web_url == right.web_url
             and left.title == right.title
             and left.description == right.description
             and {label.casefold() for label in left.labels}
