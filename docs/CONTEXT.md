@@ -3,6 +3,8 @@
 > Быстрый старт для работы с проектом. Нормативная спецификация:
 > [`docs/SRS.md`](SRS.md). План реализации GitLab:
 > [`docs/SESSION_BRIEF_GITLAB_ISSUES.md`](SESSION_BRIEF_GITLAB_ISSUES.md).
+> Brief сохраняет историческую LAN-only постановку; актуальная сетевая политика
+> и фактический статус определены в этом файле и SRS.
 
 ## Что это за проект
 
@@ -10,9 +12,10 @@ MyOwnTMS — локальное некоммерческое desktop-прило�
 тестировщика. Оно хранит тест-кейсы и баг-репорты, связи и вложения, позволяет
 искать артефакты и экспортировать их в PDF, DOCX и Markdown.
 
-Текущая версия приложения в коде — `1.0.0`. Разрабатываемая v1.1 добавляет только
-явную совместную работу над баг-репортами через GitLab Self-Managed в
-изолированной LAN. Передача артефактов в интернет запрещена. Тест-кейсы остаются
+Текущая версия приложения в коде — `1.0.0`. Разрабатываемая v1.1 добавляет
+явную совместную работу над баг-репортами через один GitLab Self-Managed origin.
+Нода может находиться в LAN или быть доступна через интернет, но подключение
+должно идти по HTTPS к явно заданному доверенному origin. Тест-кейсы остаются
 локальными.
 
 ## Стек
@@ -63,6 +66,20 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
 Это source inspection, не runtime acceptance. Текущий test suite покрывает
 миграции и GitLab HTTP boundary, но не весь legacy GUI/runtime baseline.
 
+### Фактический remote-сценарий на 2026-11-30
+
+По результату эксплуатации, сообщённому владельцем проекта, MyOwnTMS подключён
+через интернет к удалённой GitLab-ноде. На неё успешно публикуются
+баг-репорты/вложения и синхронизируются изменения, укладывающиеся в управляемую
+схему Issue. После создания на remote labels с точными именами из схемы
+MyOwnTMS успешно синхронизирует артефакты, перемещённые между колонками board,
+через изменение managed status label.
+
+Это подтверждает основной пользовательский happy path на фактической remote-
+ноде, но не заменяет воспроизводимый acceptance report: GitLab edition/version,
+роль пользователя, сертификат, команды/логи, timeout/retry, conflict flow,
+Windows EXE и migration/rollback в текущей сессии отдельно не проверялись.
+
 ### TASK-DOC-001
 
 - `docs/SRS.md` — создан.
@@ -86,10 +103,11 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
   check подключён в `.gitlab-ci.yml`.
 - `scripts/scan_secrets.py` проверяет non-ignored worktree и все reachable Git
   blobs с path-only redacted output.
-- Clean import был подготовлен без старой `.git`. Сейчас локальный репозиторий
-  находится на ветке `dev`, содержит commit `8a88b6b1400f5d1c30558f7ffe060e2ef4144336`
-  и настроенный GitHub `origin`; факт push текущего snapshot локально не
-  проверялся. Предыдущая публикация может оставаться во внешних clones/caches.
+- Clean import был подготовлен без старой `.git`. На 2026-11-30 локальный
+  репозиторий находится на ветке `feature`, HEAD —
+  `888846dd792996da66b535af66f2b4e70612d43e`, настроен GitHub `origin`; факт
+  push текущего snapshot локально не проверялся. Предыдущая публикация может
+  оставаться во внешних clones/caches.
 
 ### TASK-GL-001
 
@@ -118,7 +136,8 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
 - Безопасные typed errors покрывают HTTP failures, timeout, TLS, connection и
   malformed JSON; `Retry-After` сохраняется как bounded metadata, auto-retry нет.
 - `httpx.MockTransport`: `38 passed`; весь изолированный suite: `44 passed`.
-  Реальный GitLab/TLS/LAN — **NOT RUN**.
+  Подключение к remote GitLab по HTTPS подтверждено владельцем; точные
+  certificate/version/error-path evidence — **NOT RECORDED**.
 
 ### TASK-GL-003
 
@@ -136,7 +155,8 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
   label drift write блокируется, `labels_ready_at` сбрасывается и требуется новый
   preview/confirm bootstrap; Issue API не используется для неявного создания.
 - Focused service/API tests: `14 passed`; весь изолированный suite: `58 passed`.
-  GUI settings smoke и реальный GitLab/role/TLS/LAN — **NOT RUN**.
+  Владелец подтвердил добавление labels и работу remote board happy path;
+  точные role/TLS/version evidence — **NOT RECORDED**.
 
 ### TASK-GL-004
 
@@ -153,7 +173,8 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
   исход требует операторской сверки.
 - Финальное обновление сохраняет текст вне managed block и unmanaged labels.
 - Focused client/codec/publish tests после label-drift regression: `55 passed`.
-  Реальный GitLab/TLS/LAN и GUI — **NOT RUN**.
+  Публикация артефактов на удалённую ноду через интернет подтверждена владельцем;
+  lost-response/retry и точные TLS/version evidence на ней — **NOT RUN**.
 
 ### TASK-GL-005
 
@@ -185,7 +206,9 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
   `remote_missing` и локального закрытия локальную копию можно удалить;
   возврат в `Черновик` остаётся заблокирован на service boundary.
 - Неграфический suite после remote-missing delete regression 2026-11-30:
-  `121 passed`. Реальный GitLab/TLS/LAN и GUI conflict flow — **NOT RUN**.
+  `121 passed`. Явная remote-синхронизация схемных изменений и board-переходов
+  через managed labels подтверждена владельцем; conflict/remote-missing flow на
+  этой ноде — **NOT RUN**.
 
 ### TASK-GL-006
 
@@ -210,7 +233,8 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
   Headless pytest-qt с одноразовым venv и распакованной только в `/tmp`
   `libEGL.so.1`: focused delete — `2 passed`; полный изолированный suite —
   `137 passed`. `compileall` и `git diff --check` — **PASS**.
-  Manual responsiveness, real GitLab/TLS/LAN и Windows EXE — **NOT RUN**.
+  Основной remote GUI workflow подтверждён владельцем; manual responsiveness,
+  систематический TLS/role smoke и Windows EXE — **NOT RUN**.
 
 ### TASK-GL-007
 
@@ -225,8 +249,9 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
 - Отдельный отчёт и runbook: `docs/GITLAB_V1_1_ACCEPTANCE.md`.
 - Исторический Linux bundle не пересобирался после последних незакоммиченных
   source-изменений labels/attachments/Draft guard.
-- Clean Windows, real GitLab/internal CA/LAN, migration/rollback, outage/PAT
-  restart и egress capture — **NOT RUN**; задача остаётся открытой.
+- Remote publish/sync happy path частично подтверждён эксплуатацией. Clean
+  Windows, migration/rollback, outage/PAT restart и сетевой capture — **NOT
+  RUN**; задача остаётся открытой.
 
 ### План v1.1
 
@@ -234,18 +259,19 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
 |---|---|
 | TASK-SEC-001 | Local hygiene PASS — commit и GitHub remote существуют; push status NOT VERIFIED |
 | TASK-GL-001 | Implemented locally — focused tests PASS; CI/real legacy DB NOT RUN |
-| TASK-GL-002 | Implemented locally — MockTransport tests PASS; real GitLab NOT RUN |
-| TASK-GL-003 | Implemented locally — service/API tests PASS; GUI/real GitLab NOT RUN |
-| TASK-GL-004 | Implemented locally — focused tests PASS; real GitLab/GUI NOT RUN |
-| TASK-GL-005 | Implemented locally — focused tests PASS; real GitLab/GUI NOT RUN |
-| TASK-GL-006 | Implemented locally — headless GUI suite PASS; manual/real GitLab/LAN NOT RUN |
-| TASK-GL-007 | Local packaging preflight PASS; Windows/LAN acceptance NOT RUN |
+| TASK-GL-002 | Implemented locally; MockTransport PASS; remote HTTPS USER-CONFIRMED |
+| TASK-GL-003 | Implemented locally; tests PASS; remote labels/board happy path USER-CONFIRMED |
+| TASK-GL-004 | Implemented locally; tests PASS; remote publish/upload USER-CONFIRMED |
+| TASK-GL-005 | Implemented locally; tests PASS; schema/board sync USER-CONFIRMED |
+| TASK-GL-006 | Headless GUI suite PASS; основной remote GUI flow USER-CONFIRMED |
+| TASK-GL-007 | Packaging preflight PASS; remote acceptance PARTIAL; Windows acceptance NOT RUN |
 
 ## Ключевые решения v1.1
 
 - Один GitLab Self-Managed instance, несколько Private projects.
-- GitLab расположен в LAN без интернет-egress; HTTPS и внутренний CA
-  обязательны.
+- Нода может быть доступна по LAN или через интернет; HTTPS обязателен. Для
+  публичного сертификата используется системное доверие, для внутреннего CA —
+  явно выбранный CA bundle.
 - Баг создаёт оператор в MyOwnTMS; заказчик не входит в GitLab.
 - Синхронизируются только баг-репорты и PNG/JPEG.
 - GitLab authoritative после публикации; SQLite остаётся offline cache.
@@ -261,15 +287,17 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
 
 ## Security boundary
 
-GitLab Self-Managed сам по себе не гарантирует отсутствие egress. Обязательны
-firewall deny, private projects, отключённые внешние integrations/telemetry,
-HTTPS и внутренний CA. Приложение ограничивает API одним origin, не следует
-redirects и не позволяет отключать TLS verification.
+Для доступной через интернет ноды основная граница — доверенный HTTPS origin,
+Private projects, минимальные права пользователя/PAT, ограничение доступа к
+ноде и её регулярное обновление. Для LAN-инсталляции дополнительно применимы
+firewall/egress controls и внутренний CA. Приложение ограничивает API одним
+origin, не следует redirects и не позволяет отключать TLS verification.
 
 До `TASK-SEC-001` исходный Git index содержал `dist/data/tms.db`, пользовательские
 изображения, build/dist outputs и raw `context/*.json`. Clean import создан из
 очищенного snapshot без исходной `.git`, runtime/user files и старых commits;
-denylist и `.gitignore` добавлены. Сейчас commit и GitHub remote уже существуют;
+denylist и `.gitignore` добавлены. Сейчас ветка `feature`, HEAD
+`888846dd792996da66b535af66f2b4e70612d43e` и GitHub remote уже существуют;
 содержимое remote и факт push текущего snapshot не проверялись. Предыдущая
 публикация может сохраняться во внешних clones/caches; её удаление не входит в
 clean import.
@@ -283,9 +311,8 @@ clean import.
 |---|---|
 | Спецификация | `docs/SRS.md` |
 | Implementation brief | `docs/SESSION_BRIEF_GITLAB_ISSUES.md` |
-| Windows/LAN acceptance report | `docs/GITLAB_V1_1_ACCEPTANCE.md` |
-| Обзор/установка | `README.md` |
-| Инструкция пользователя | `USAGE.md` |
+| Исторический Windows/LAN acceptance report | `docs/GITLAB_V1_1_ACCEPTANCE.md` |
+| Обзор, установка и инструкция пользователя/GitLab | `README.md` |
 | Модели | `src/database/models.py` |
 | DB session/init | `src/database/session.py` |
 | Artifact CRUD | `src/services/artifact_service.py` |
@@ -320,9 +347,9 @@ QT_QPA_PLATFORM=offscreen python3 -m pytest
 git diff --check
 ```
 
-В headless Linux для Qt может понадобиться системная `libEGL.so.1`. Не утверждать,
-что manual responsiveness, реальный GitLab, LAN, Windows EXE или реальная
-legacy-БД прошли acceptance.
+В headless Linux для Qt может понадобиться системная `libEGL.so.1`. Не повышать
+user-confirmed remote happy path до полного acceptance: manual responsiveness,
+Windows EXE, реальная legacy-БД и перечисленные failure scenarios не проверены.
 
 ## Как продолжать работу
 
@@ -331,8 +358,8 @@ legacy-БД прошли acceptance.
 3. Выполнять ровно одну numbered task из brief.
 4. `TASK-SEC-001` hygiene уже выполнен локально; не выполнять commit/push/pull и
    не менять существующий remote без отдельного запроса владельца.
-5. Для GitLab проверок разделять mock/local, disposable GitLab, LAN/EXE и
-   production-like evidence. Незапущенное отмечать `NOT RUN`.
+5. Для GitLab проверок разделять mock/local, user-confirmed remote, записанное
+   live evidence и Windows/EXE acceptance. Незапущенное отмечать `NOT RUN`.
 6. После каждой закрытой задачи синхронизировать статусы в SRS, CONTEXT и brief.
 
 ## Шаблон задачи для новой сессии
@@ -343,6 +370,7 @@ legacy-БД прошли acceptance.
 docs/SESSION_BRIEF_GITLAB_ISSUES.md
 Цель: выполнить только указанную numbered task
 DoD: критерии указанной задачи из brief
-Ограничения: не выполнять соседние задачи; не commit/push/pull; не подключать
-внешний GitLab; не использовать реальные runtime/user data в тестах
+Ограничения: не выполнять соседние задачи; не commit/push/pull; не изменять
+remote GitLab без отдельного запроса; не использовать реальные runtime/user data
+в тестах
 ```

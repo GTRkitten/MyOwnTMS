@@ -7,7 +7,6 @@ PUBLIC_DATA_FILES = [
     ('src/gui/styles', 'gui/styles'),
     ('MIGRATION_GUIDE.md', '.'),
     ('README.md', '.'),
-    ('USAGE.md', '.'),
 ]
 
 
