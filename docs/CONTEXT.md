@@ -180,10 +180,12 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
 - Удаление опубликованного локального вложения сохраняет exact Markdown как
   pending removal до подтверждённого Sync. Attachment preview показывает
   `base/local/remote`; concurrent remote edit требует explicit choice.
-- Hard-delete и возврат в `Черновик` любого GitLab-bound bug заблокированы на
-  service boundary.
-- Неграфический suite после snapshot recovery regression 2026-11-30:
-  `119 passed`. Реальный GitLab/TLS/LAN и GUI conflict flow — **NOT RUN**.
+- Hard-delete GitLab-bound bug заблокирован, пока Issue существует или его
+  отсутствие не подтверждено. После отдельного Sync-подтверждения
+  `remote_missing` и локального закрытия локальную копию можно удалить;
+  возврат в `Черновик` остаётся заблокирован на service boundary.
+- Неграфический suite после remote-missing delete regression 2026-11-30:
+  `121 passed`. Реальный GitLab/TLS/LAN и GUI conflict flow — **NOT RUN**.
 
 ### TASK-GL-006
 
@@ -204,10 +206,10 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
 - GitLab-операции выполняются через `QThreadPool` с отдельными DB sessions;
   progress/buttons исключают повторный запуск, а Qt auto-disconnect не доставляет
   результат уничтоженному widget.
-- В GUI suite добавлены focused recovery/membership regressions. `compileall`
-  после correction 2026-11-30 — **PASS**; текущий pytest-qt запуск — **NOT RUN**:
-  в доступных interpreter отсутствуют `PySide6`/`pytest-qt`. Исторический запуск
-  также блокировался отсутствующей `libEGL.so.1`.
+- В GUI suite добавлены focused recovery/membership/delete regressions.
+  Headless pytest-qt с одноразовым venv и распакованной только в `/tmp`
+  `libEGL.so.1`: focused delete — `2 passed`; полный изолированный suite —
+  `137 passed`. `compileall` и `git diff --check` — **PASS**.
   Manual responsiveness, real GitLab/TLS/LAN и Windows EXE — **NOT RUN**.
 
 ### TASK-GL-007
@@ -236,7 +238,7 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
 | TASK-GL-003 | Implemented locally — service/API tests PASS; GUI/real GitLab NOT RUN |
 | TASK-GL-004 | Implemented locally — focused tests PASS; real GitLab/GUI NOT RUN |
 | TASK-GL-005 | Implemented locally — focused tests PASS; real GitLab/GUI NOT RUN |
-| TASK-GL-006 | Implemented locally — current GUI suite NOT RUN: `PySide6`/`pytest-qt` unavailable; real GitLab/LAN NOT RUN |
+| TASK-GL-006 | Implemented locally — headless GUI suite PASS; manual/real GitLab/LAN NOT RUN |
 | TASK-GL-007 | Local packaging preflight PASS; Windows/LAN acceptance NOT RUN |
 
 ## Ключевые решения v1.1
@@ -252,7 +254,9 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
 - Личный PAT существует только в памяти текущего процесса.
 - Черновик может быть неполным; публикация требует полных ISTQB-полей.
 - Конфликт разрешается сравнением `base/local/remote` по каждому полю.
-- Опубликованный баг нельзя hard-delete.
+- Опубликованный баг нельзя hard-delete, пока Issue существует. Подтверждённо
+  отсутствующий remote Issue (`remote_missing`) сначала закрывается локально
+  через Sync, после чего локальную копию можно удалить с обычным подтверждением.
 - Comments, assignees, milestones и test cases не входят в v1.1.
 
 ## Security boundary

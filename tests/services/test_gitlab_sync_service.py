@@ -659,6 +659,33 @@ def test_gitlab_bound_bug_cannot_be_hard_deleted(database):
     session.close()
 
 
+def test_remote_missing_bug_must_be_closed_before_hard_delete(database):
+    session = database()
+    bug, binding = _seed(session)
+    binding.sync_state = "remote_missing"
+    session.commit()
+
+    with pytest.raises(PublishedBugDeleteError):
+        BugReportService.delete(session, bug.id)
+
+    assert session.get(BugReport, bug.id) is not None
+    session.close()
+
+
+def test_closed_remote_missing_bug_can_be_hard_deleted(database):
+    session = database()
+    bug, binding = _seed(session, local=_snapshot(status="Закрыт"))
+    bug_id = bug.id
+    binding.sync_state = "remote_missing"
+    session.commit()
+
+    assert BugReportService.delete(session, bug_id)
+
+    assert session.get(BugReport, bug_id) is None
+    assert session.get(GitLabBinding, binding.id) is None
+    session.close()
+
+
 def test_gitlab_bound_bug_cannot_return_to_draft(database):
     session = database()
     bug, binding = _seed(session)
