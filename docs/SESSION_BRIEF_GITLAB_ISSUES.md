@@ -354,8 +354,9 @@ concurrent remote edit требует explicit choice. GitLab-bound bug нель
 полный неграфический suite — **102 passed**.
 
 **Correction evidence 2026-11-30:** текущий PAT получает только сохранённые
-project profiles из `GET /projects?membership=true`; до проверки PAT проекты и
-связанные с ними баги не раскрываются в GUI. Удалённый Issue можно явно закрыть
+project profiles из `GET /projects?membership=true`; локальные баги всегда
+видимы offline, но имя недоступного проекта маскируется, а Sync/Open отключены.
+Удалённый Issue можно явно закрыть
 локально через Sync либо переопубликовать только после нового preview; новый
 Issue получает новый marker. Ошибки `401`, project `404` и три класса поломки
 managed block получили предметные сообщения. Неграфический изолированный suite

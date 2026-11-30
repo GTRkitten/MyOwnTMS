@@ -387,6 +387,39 @@ def test_main_toolbar_actions_follow_tab_and_selection_count(qtbot, session):
     assert not window.open_gitlab_btn.isEnabled()
 
 
+def test_bound_local_bug_remains_visible_before_membership_refresh(qtbot, session):
+    project = _project(session)
+    bug = _bug(session, project)
+    session.add(
+        GitLabBinding(
+            bug_report=bug,
+            project=project,
+            sync_uid="00000000-0000-4000-8000-000000000101",
+            issue_id=101,
+            issue_iid=9,
+            issue_web_url="https://gitlab.internal/customer/app/-/issues/9",
+            sync_state="synced",
+        )
+    )
+    session.commit()
+    controller = GitLabSessionController(session_factory=lambda: session)
+    window = MainWindow(session=session, gitlab_controller=controller)
+    qtbot.addWidget(window)
+    window.tabs.setCurrentIndex(1)
+
+    assert window.bug_reports_table.rowCount() == 1
+    assert window.bug_reports_table.item(0, 0).text() == bug.id
+    assert window.bug_reports_table.item(0, 5).text() == (
+        "Недоступен текущему пользователю"
+    )
+
+    window.bug_reports_table.selectRow(0)
+    assert window.edit_btn.isEnabled()
+    assert not window.sync_btn.isEnabled()
+    assert not window.open_gitlab_btn.isEnabled()
+    controller.shutdown()
+
+
 def test_conflict_dialog_requires_choice_for_every_field(qtbot):
     preview = SimpleNamespace(
         conflicts=(
