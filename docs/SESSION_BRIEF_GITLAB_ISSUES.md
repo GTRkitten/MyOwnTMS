@@ -30,7 +30,9 @@ PAT на диск.
 8. Один локальный bug создаёт не более одного Issue после timeout/retry.
 9. PNG/JPEG uploads возобновляются без дублей.
 10. Sync выполняет field-level three-way merge и не затирает конфликт молча.
-11. Опубликованный баг закрывается, но не hard-delete.
+11. Опубликованный баг не hard-delete, пока Issue существует; после
+    подтверждённого `remote_missing` и локального закрытия локальную копию можно
+    удалить.
 12. GUI не блокируется сетевыми операциями.
 13. Windows EXE проходит LAN/TLS/offline acceptance.
 14. `docs/SRS.md`, `docs/CONTEXT.md` и этот brief отражают фактический статус.
@@ -312,7 +314,9 @@ internal CA, LAN, GUI conflict flow и Windows EXE — NOT RUN.
 5. Same-field conflict требует выбора local/remote для каждого поля.
 6. Corrupt/missing/version-unknown block fail-closed для write.
 7. Status/label/state mapping соответствует SRS.
-8. Published bug hard-delete заблокирован; Close/Reopen синхронизируются.
+8. Published bug hard-delete заблокирован, пока Issue существует; после
+   подтверждённого `remote_missing` и локального закрытия локальную копию можно
+   удалить. Close/Reopen синхронизируются.
 9. Missing Issue становится `remote_missing`: Sync допускает отдельное
    подтверждение локального закрытия, а новый Issue — только новый preview и
    явное подтверждение re-publish.
@@ -336,7 +340,8 @@ content, inconsistent labels/state, remote deletion и concurrent changes.
   `remote_missing` и не выполняет create/re-publish в том же действии; project
   `404` показывает отсутствие членства/доступа без технического кода;
 - Close/Reopen проверены в обе стороны; hard-delete GitLab-bound bug блокируется
-  в `BugReportService`, а обычное редактирование меняет sync state на
+  в `BugReportService`, кроме закрытой локальной копии с подтверждённым
+  `remote_missing`, а обычное редактирование меняет sync state на
   `local_changed`;
 - после PUT выполняется контрольный GET; изменение между PUT и control read
   переводит binding в `conflict`. Неатомарная GET→PUT race остаётся
@@ -369,14 +374,21 @@ Issue и отсутствующим `base_snapshot` восстанавливае
 fail-closed до сети. Неграфический suite — **119 passed**; GUI/real GitLab —
 **NOT RUN**.
 
+**Remote-missing delete correction 2026-11-30:** service boundary и GUI
+разрешают удалить только закрытую локальную копию со статусом binding
+`remote_missing`. Синхронизируемые bindings и `remote_missing` до отдельного
+локального закрытия остаются fail-closed. Focused service regression —
+`3 passed`; sync/lifecycle — `32 passed`; неграфический suite — `121 passed`;
+focused headless GUI delete — `2 passed`; полный изолированный suite —
+`137 passed`.
+
 ## TASK-GL-006 — PySide6 UX
 
 **Dependencies:** `TASK-GL-003`, `TASK-GL-004`, `TASK-GL-005`.
 
-**Status:** Implemented locally. Текущий GUI suite NOT RUN: в доступных
-interpreter отсутствуют `PySide6`/`pytest-qt`; исторический Qt run также был
-заблокирован отсутствующей `libEGL.so.1`. Manual responsiveness, real
-GitLab/TLS/LAN и Windows EXE — NOT RUN.
+**Status:** Implemented locally. Headless GUI suite PASS во временном venv с
+распакованной только в `/tmp` `libEGL.so.1`; системные библиотеки не изменялись.
+Manual responsiveness, real GitLab/TLS/LAN и Windows EXE — NOT RUN.
 
 **Outcome:** Вся интеграция доступна через понятный GUI без блокировки event loop.
 

@@ -966,7 +966,8 @@ class MainWindow(QMainWindow):
             self,
             "GitLab",
             f"{result.bug_report_id} закрыт локально. Для восстановления откройте "
-            "его и выполните явную переопубликацию.",
+            "его и выполните явную переопубликацию. Если локальная копия больше "
+            "не нужна, теперь её можно удалить.",
         )
 
     @Slot(object)
@@ -1073,11 +1074,13 @@ class MainWindow(QMainWindow):
             for index in selected_rows:
                 artifact_id = table.item(index.row(), 0).text()
                 bug = BugReportService.get_by_id(self.session, artifact_id)
-                if bug is not None and bug.gitlab_binding is not None:
+                if bug is not None and not BugReportService.can_hard_delete(bug):
                     QMessageBox.warning(
                         self,
                         "Удаление запрещено",
-                        "Опубликованный баг нельзя удалить. Закройте его через синхронизацию.",
+                        "Опубликованный баг нельзя удалить, пока синхронизация не "
+                        "подтвердит отсутствие GitLab Issue и не закроет "
+                        "баг локально.",
                     )
                     return
         

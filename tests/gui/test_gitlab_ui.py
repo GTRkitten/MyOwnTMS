@@ -483,6 +483,38 @@ def test_main_window_blocks_delete_for_published_bug(qtbot, session, monkeypatch
     assert warnings and "нельзя удалить" in warnings[-1]
 
 
+def test_main_window_deletes_closed_remote_missing_bug(qtbot, session, monkeypatch):
+    project = _project(session)
+    bug = _bug(session, project, status="Закрыт")
+    bug_id = bug.id
+    session.add(
+        GitLabBinding(
+            bug_report=bug,
+            project=project,
+            sync_uid="00000000-0000-4000-8000-000000000101",
+            issue_id=101,
+            issue_iid=9,
+            issue_web_url="https://gitlab.internal/customer/app/-/issues/9",
+            sync_state="remote_missing",
+        )
+    )
+    session.commit()
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+    window = MainWindow(session=session, gitlab_controller=_ImmediateController(session))
+    qtbot.addWidget(window)
+    window.tabs.setCurrentIndex(1)
+    window.bug_reports_table.selectRow(0)
+
+    window.delete_artifact()
+
+    assert session.get(BugReport, bug_id) is None
+    assert window.bug_reports_table.rowCount() == 0
+
+
 def test_settings_keep_origin_ca_and_token_in_runtime_only(qtbot, session):
     controller = GitLabSessionController(session_factory=lambda: session)
     dialog = GitLabSettingsDialog(session, controller)
