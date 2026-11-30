@@ -3,6 +3,8 @@
 > Быстрый старт для работы с проектом. Нормативная спецификация:
 > [`docs/SRS.md`](SRS.md). План реализации GitLab:
 > [`docs/SESSION_BRIEF_GITLAB_ISSUES.md`](SESSION_BRIEF_GITLAB_ISSUES.md).
+> План устранения замечаний security review:
+> [`docs/SESSION_BRIEF_SECURITY_REMEDIATION.md`](SESSION_BRIEF_SECURITY_REMEDIATION.md).
 > Brief сохраняет историческую LAN-only постановку; актуальная сетевая политика
 > и фактический статус определены в этом файле и SRS.
 
@@ -311,6 +313,7 @@ clean import.
 |---|---|
 | Спецификация | `docs/SRS.md` |
 | Implementation brief | `docs/SESSION_BRIEF_GITLAB_ISSUES.md` |
+| Security remediation brief | `docs/SESSION_BRIEF_SECURITY_REMEDIATION.md` |
 | Исторический Windows/LAN acceptance report | `docs/GITLAB_V1_1_ACCEPTANCE.md` |
 | Обзор, установка и инструкция пользователя/GitLab | `README.md` |
 | Модели | `src/database/models.py` |

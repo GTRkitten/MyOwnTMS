@@ -404,10 +404,12 @@ explicit sync service добавлены в `TASK-GL-005`.
 
 ## Implementation Tasks
 
-Подробный порядок, DoD и команды проверки находятся в
-[`SESSION_BRIEF_GITLAB_ISSUES.md`](SESSION_BRIEF_GITLAB_ISSUES.md).
-Его LAN-only формулировки являются историческим baseline; актуальная политика
-удалённой Self-Managed ноды задана этим SRS.
+Подробный порядок, DoD и команды проверки GitLab v1.1 находятся в
+[`SESSION_BRIEF_GITLAB_ISSUES.md`](SESSION_BRIEF_GITLAB_ISSUES.md). План
+устранения замечаний первичного security review находится в
+[`SESSION_BRIEF_SECURITY_REMEDIATION.md`](SESSION_BRIEF_SECURITY_REMEDIATION.md).
+LAN-only формулировки GitLab brief являются историческим baseline; актуальная
+политика удалённой Self-Managed ноды задана этим SRS.
 
 | Task | Outcome | Status |
 |---|---|---|
@@ -420,6 +422,11 @@ explicit sync service добавлены в `TASK-GL-005`.
 | TASK-GL-005 | Pull/push и field-level conflicts | Tests PASS; schema/board sync USER-CONFIRMED |
 | TASK-GL-006 | PySide6 UX интеграции | Headless GUI suite PASS; основной remote GUI flow USER-CONFIRMED |
 | TASK-GL-007 | Package и environment acceptance | Packaging preflight PASS; remote PARTIAL; Windows NOT RUN |
+| TASK-SEC-002 | Fail-closed revalidation GitLab project перед sync | Planned; см. KR-4 |
+| TASK-SEC-003 | Literal-safe PDF export недоверенного текста | Planned; см. KR-5 |
+| TASK-SEC-004 | Воспроизводимые и проверяемые dependencies | Planned; см. KR-6 |
+| TASK-SEC-005 | Editor-artifact/history и CI secret gate | Planned; см. KR-7 |
+| TASK-SEC-006 | Privacy-safe logging экспорта | Planned; см. KR-8 |
 
 ## Testing and Acceptance Criteria
 
@@ -516,6 +523,55 @@ GUI responsiveness, систематические remote failure paths и Windo
 роль оператора, certificate chain, limits и hardening не зафиксированы в
 acceptance report. Happy path подтверждён владельцем, failure/security/Windows
 матрица остаётся открытой.
+
+### KR-4: Sync does not revalidate current GitLab project visibility
+
+`GitLabSyncService.preview()` и `confirm()` проверяют сохранённый локальный
+profile и remote Issue, но не перечитывают актуальные identity, visibility и
+archived-state проекта перед обычной синхронизацией. Если проект после
+первичной настройки стал Public, подтверждённый sync может отправить в него
+новые локальные данные. Условие устранения: fail-closed revalidation перед
+preview и повторно перед remote write, с отсутствием Issue mutation при любом
+project drift. План: `TASK-SEC-002`.
+
+### KR-5: PDF export interprets untrusted artifact text as ReportLab markup
+
+Поля локального или синхронизированного из GitLab артефакта передаются в
+`reportlab.platypus.Paragraph` без literal escaping. Специально сформированный
+текст может изменить структуру/ссылки документа или сорвать PDF export.
+Условие устранения: все artifact fields по умолчанию отображаются буквально;
+разрешённая rich-text разметка возможна только через явный минимальный
+allowlist. План: `TASK-SEC-003`.
+
+### KR-6: CI and packaging resolve mutable dependency versions
+
+Runtime/dev/build dependencies заданы преимущественно нижними границами;
+lock/constraints с проверкой целостности отсутствуют, а CI устанавливает
+актуальное на момент запуска разрешение. Это делает сборку невоспроизводимой и
+увеличивает supply-chain risk при нежелательном или скомпрометированном release.
+Условие устранения: согласованная cross-platform lock strategy, immutable
+versions/hashes и контролируемое обновление dependency graph. План:
+`TASK-SEC-004`.
+
+### KR-7: Reachable history contains an editor swap and secret gates are incomplete
+
+Удалённый из текущего tree `docs/.SESSION_BRIEF_GITLAB_ISSUES.md.swp` остаётся
+достижимым из локальных remote-tracking refs и содержит environment metadata.
+Текущий heuristic secret scanner пропускает binary blobs и не запускается в
+`.gitlab-ci.yml`; live external refs в ходе review не проверялись. Условие
+устранения: editor/cache artifacts блокируются до commit, обязательный CI gate
+покрывает этот класс файлов, а состояние реально опубликованных refs проверено
+отдельно. History rewrite или remote cleanup требуют явного решения владельца.
+План: `TASK-SEC-005`.
+
+### KR-8: Exporters log absolute attachment paths at DEBUG level
+
+PDF/DOCX exporters настраивают root logging на `DEBUG` при импорте и выводят
+абсолютные пути и имена вложений при success/error. При запуске из source или
+сборе диагностических логов это раскрывает локальную структуру каталогов и
+названия клиентских файлов. Условие устранения: library modules не меняют
+глобальную logging policy, а штатные и ошибочные export logs не содержат
+абсолютных путей или иных чувствительных значений. План: `TASK-SEC-006`.
 
 ## Decision Records
 
