@@ -422,8 +422,8 @@ LAN-only формулировки GitLab brief являются историче
 | TASK-GL-005 | Pull/push и field-level conflicts | Tests PASS; schema/board sync USER-CONFIRMED |
 | TASK-GL-006 | PySide6 UX интеграции | Headless GUI suite PASS; основной remote GUI flow USER-CONFIRMED |
 | TASK-GL-007 | Package и environment acceptance | Packaging preflight PASS; remote PARTIAL; Windows NOT RUN |
-| TASK-SEC-002 | Fail-closed revalidation GitLab project перед sync | Planned; см. KR-4 |
-| TASK-SEC-003 | Literal-safe PDF export недоверенного текста | Planned; см. KR-5 |
+| TASK-SEC-002 | Fail-closed revalidation GitLab project перед sync | Implemented locally; focused/broader non-GUI tests PASS; remote/GUI/CI/Windows NOT RUN |
+| TASK-SEC-003 | Literal-safe PDF export недоверенного текста | Implemented locally; focused/broader non-GUI tests PASS; GUI/CI/Windows NOT RUN |
 | TASK-SEC-004 | Воспроизводимые и проверяемые dependencies | Planned; см. KR-6 |
 | TASK-SEC-005 | Editor-artifact/history и CI secret gate | Planned; см. KR-7 |
 | TASK-SEC-006 | Privacy-safe logging экспорта | Planned; см. KR-8 |
@@ -524,24 +524,28 @@ GUI responsiveness, систематические remote failure paths и Windo
 acceptance report. Happy path подтверждён владельцем, failure/security/Windows
 матрица остаётся открытой.
 
-### KR-4: Sync does not revalidate current GitLab project visibility
+### KR-4: Sync project revalidation — remediated locally
 
-`GitLabSyncService.preview()` и `confirm()` проверяют сохранённый локальный
-profile и remote Issue, но не перечитывают актуальные identity, visibility и
-archived-state проекта перед обычной синхронизацией. Если проект после
-первичной настройки стал Public, подтверждённый sync может отправить в него
-новые локальные данные. Условие устранения: fail-closed revalidation перед
-preview и повторно перед remote write, с отсутствием Issue mutation при любом
-project drift. План: `TASK-SEC-002`.
+`GitLabSyncService` теперь fail-closed перечитывает remote project и проверяет
+ID, path, same-origin URL, Private visibility и `archived=False` до preview
+Issue GET, повторно до confirm Issue GET и непосредственно перед возможным PUT.
+Project `404` трактуется как потеря membership/access, а не как отсутствующий
+Issue; drift и network failures не приводят к Issue mutation. Synthetic
+regressions для Public/Internal, archived, path/URL drift, membership loss,
+межшагового drift, pre-PUT failure и unchanged Private verified write прошли:
+focused `57 passed`, broader service/integration `130 passed`. Remote GitLab,
+GUI, CI и Windows EXE для этого изменения — **NOT RUN**.
 
-### KR-5: PDF export interprets untrusted artifact text as ReportLab markup
+### KR-5: Literal-safe PDF export — remediated locally
 
-Поля локального или синхронизированного из GitLab артефакта передаются в
-`reportlab.platypus.Paragraph` без literal escaping. Специально сформированный
-текст может изменить структуру/ссылки документа или сорвать PDF export.
-Условие устранения: все artifact fields по умолчанию отображаются буквально;
-разрешённая rich-text разметка возможна только через явный минимальный
-allowlist. План: `TASK-SEC-003`.
+Все artifact-controlled values теперь экранируют `&`, `<`, `>` до
+передачи в `reportlab.platypus.Paragraph`; единственная добавляемая
+exporter-ом разметка — доверенные `<br/>` для нормализованных
+переносов строк. Link/image/font-like payloads не становятся markup и
+не инициируют resource reads; attachment images по-прежнему добавляются
+отдельным `Image` flowable из explicit attachment path. Synthetic focused
+tests — `4 passed`; full non-GUI suite — `140 passed`. GUI, CI и Windows EXE
+— **NOT RUN**.
 
 ### KR-6: CI and packaging resolve mutable dependency versions
 

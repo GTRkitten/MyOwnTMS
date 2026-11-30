@@ -111,6 +111,29 @@ Windows EXE и migration/rollback в текущей сессии отдельн�
   push текущего snapshot локально не проверялся. Предыдущая публикация может
   оставаться во внешних clones/caches.
 
+### TASK-SEC-002
+
+- Обычный Sync fail-closed перечитывает remote project до preview Issue GET,
+  повторно до confirm Issue GET и непосредственно перед возможным PUT.
+- Проверяются сохранённые ID/path/same-origin URL, Private visibility и
+  `archived=False`; membership loss, metadata drift и network failure не
+  подменяются состоянием `remote_missing` и не приводят к Issue mutation.
+- Synthetic focused regressions — `57 passed`; broader non-GUI
+  service/integration suite — `130 passed`. Runtime DB, реальные вложения,
+  remote GitLab, GUI, CI и Windows EXE — **NOT RUN**.
+
+### TASK-SEC-003
+
+- Artifact-controlled values экранируются на единой literal-text границе
+  до `ReportLab Paragraph`; exporter добавляет только доверенные
+  `<br/>` для нормализованных переносов строк.
+- Link/image/font-like payloads отображаются буквально и не вызывают
+  resource reads; штатные attachment images остались отдельными `Image`
+  flowables из explicit attachment path.
+- Focused PDF tests — `4 passed`; full non-GUI suite — `140 passed`.
+  Реальные runtime data/attachments и сеть не использовались;
+  GUI, CI и Windows EXE — **NOT RUN**.
+
 ### TASK-GL-001
 
 - Добавлен изолированный pytest-контур с временным data directory; тестовый
@@ -260,6 +283,8 @@ Windows EXE и migration/rollback в текущей сессии отдельн�
 | Task | Состояние |
 |---|---|
 | TASK-SEC-001 | Local hygiene PASS — commit и GitHub remote существуют; push status NOT VERIFIED |
+| TASK-SEC-002 | Implemented locally; focused/broader non-GUI tests PASS; remote/GUI/CI/Windows NOT RUN |
+| TASK-SEC-003 | Implemented locally; focused/broader non-GUI tests PASS; GUI/CI/Windows NOT RUN |
 | TASK-GL-001 | Implemented locally — focused tests PASS; CI/real legacy DB NOT RUN |
 | TASK-GL-002 | Implemented locally; MockTransport PASS; remote HTTPS USER-CONFIRMED |
 | TASK-GL-003 | Implemented locally; tests PASS; remote labels/board happy path USER-CONFIRMED |

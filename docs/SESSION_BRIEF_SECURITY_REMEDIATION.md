@@ -67,7 +67,8 @@ review не выполнялись.
 
 **Dependencies:** Реализованные `TASK-GL-003` и `TASK-GL-005`.
 
-**Status:** Planned; implementation и tests `NOT RUN`.
+**Status:** Implemented locally; focused и broader non-GUI service/integration
+tests `PASS`. Remote GitLab, GUI, CI и Windows EXE `NOT RUN`.
 
 **Outcome:** Обычная синхронизация не читает как доверенный и не изменяет Issue,
 если remote project больше не совпадает с сохранённым Private profile.
@@ -97,13 +98,34 @@ python3 -m pytest -q -p no:pytest-qt \
 Критерий приёмки: во всех drift/error сценариях отсутствует Issue PUT; Private
 happy path сохраняет preview, conflict resolution и verified write.
 
+**Evidence (2026-11-30, checkout `fb77a3487567033a4e65d39df79619890fc0d717`
+до незакоммиченных изменений задачи):**
+
+- `GitLabSyncService` перечитывает и проверяет project до preview Issue GET,
+  повторно до confirm Issue GET и непосредственно перед возможным PUT.
+- Synthetic `httpx.MockTransport` regressions покрывают Public/Internal,
+  archived, path/URL drift, membership loss, network failure, drift между
+  preview/confirm, сбой последней проверки и unchanged Private verified write;
+  во всех fail-closed сценариях Issue PUT отсутствует.
+- Focused команда задачи через существующий временный venv — `57 passed`:
+  `/tmp/myowntms-delete-venv/bin/python -m pytest -q -p no:pytest-qt
+  tests/services/test_gitlab_sync_service.py
+  tests/services/test_gitlab_project_service.py`.
+- Broader non-GUI service/integration suite — `130 passed`:
+  `/tmp/myowntms-delete-venv/bin/python -m pytest -q -p no:pytest-qt
+  tests/services tests/integrations`.
+- Системный `python3 -m pytest ...` не стартовал: в interpreter отсутствует
+  `pytest`; это не test failure. Runtime `data/`, реальные вложения и сеть не
+  использовались.
+
 ## TASK-SEC-003 — literal-safe PDF export
 
 **Finding:** KR-5 / F-002, MEDIUM.
 
 **Dependencies:** Нет; не менять DOCX/Markdown semantics без отдельной причины.
 
-**Status:** Planned; implementation и tests `NOT RUN`.
+**Status:** Implemented locally; focused и broader non-GUI tests `PASS`.
+GUI, CI и Windows EXE `NOT RUN`.
 
 **Outcome:** Текст артефакта не может стать ReportLab markup или external resource
 reference; PDF сохраняет ожидаемое визуальное содержание.
@@ -127,6 +149,24 @@ reference; PDF сохраняет ожидаемое визуальное сод
 
 Критерий приёмки: hostile markup отображается буквально, export не падает и не
 обращается к указанным в тексте ресурсам.
+
+**Evidence (2026-11-30, checkout `fb77a3487567033a4e65d39df79619890fc0d717`
+до незакоммиченных изменений TASK-SEC-002/003):**
+
+- Все artifact-controlled values, передаваемые в `Paragraph`, проходят
+  единую границу: `&`, `<`, `>` экранируются, CRLF/CR
+  нормализуются, а переносы строк добавляются только как
+  доверенные `<br/>`.
+- Synthetic tests покрывают single test-case/bug и combined export,
+  malformed tags/entities, link/image payloads, кириллицу, multiline и
+  normal happy path. Resource reader не вызывается из artifact text;
+  штатное attachment image читается только из `tmp_path`.
+- Focused: `/tmp/myowntms-sec003-venv/bin/python -m pytest -q -p
+  no:pytest-qt tests/export/test_pdf_exporter.py` — `4 passed`.
+- Full non-GUI: `/tmp/myowntms-sec003-venv/bin/python -m pytest -q -p
+  no:pytest-qt tests --ignore=tests/gui` — `140 passed`.
+- Реальные runtime attachments/data и сеть не использовались. GUI, CI и
+  Windows EXE — **NOT RUN**.
 
 ## TASK-SEC-004 — reproducible dependency supply chain
 

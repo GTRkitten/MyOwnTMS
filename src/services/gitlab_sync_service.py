@@ -462,6 +462,7 @@ class GitLabSyncService:
         )
         local = _local_snapshot(bug)
         try:
+            self._revalidate_project(project)
             remote = self._fetch_remote(binding, project)
         except GitLabNotFoundError as error:
             self._raise_remote_missing(session, binding, project, error)
@@ -583,6 +584,7 @@ class GitLabSyncService:
         ):
             raise SyncPreviewStaleError("Local sync state changed after preview")
         try:
+            self._revalidate_project(project)
             current_remote = self._fetch_remote(binding, project)
         except GitLabNotFoundError as error:
             self._raise_remote_missing(session, binding, project, error)
@@ -641,6 +643,7 @@ class GitLabSyncService:
                     bug, current_remote, desired, desired_attachments
                 )
                 if update_fields:
+                    self._revalidate_project(project)
                     put_remote = self._remote_issue(
                         self._client.update_issue(
                             project.gitlab_project_id,
@@ -909,6 +912,18 @@ class GitLabSyncService:
         session: Session, binding: GitLabBinding, error: GitLabNotFoundError
     ) -> None:
         GitLabSyncService._record_error(session, binding, error, state="remote_missing")
+
+    def _revalidate_project(self, project: GitLabProject) -> None:
+        """Reject project drift before trusting or mutating its bound Issue."""
+
+        try:
+            GitLabProjectService(self._client).revalidate_project(project)
+        except GitLabProjectMembershipError as error:
+            raise SyncValidationError(str(error)) from error
+        except GitLabProjectServiceError as error:
+            raise SyncValidationError(
+                "Не удалось безопасно проверить GitLab project"
+            ) from error
 
     def _raise_remote_missing(
         self,

@@ -39,6 +39,7 @@ from src.services.gitlab_sync_service import (
     SyncPreviewStaleError,
     SyncRemoteMissingError,
     SyncRemoteStateError,
+    SyncValidationError,
     SyncVerificationError,
     three_way_merge,
 )
@@ -185,13 +186,43 @@ def _attach_published_image(session, bug, binding, tmp_path):
     return attachment, markdown
 
 
-def _client(handler):
+_DEFAULT_PROJECT = object()
+
+
+def _project_payload(**changes):
+    payload = {
+        "id": 11,
+        "path_with_namespace": "customers/project-a",
+        "web_url": "https://gitlab.internal/customers/project-a",
+        "visibility": "private",
+        "archived": False,
+    }
+    payload.update(changes)
+    return payload
+
+
+def _client(handler, *, project_payload=_DEFAULT_PROJECT):
     token = SessionToken()
     token.set("session-only-test-token")
+
+    def routing_handler(request):
+        if (
+            project_payload is not None
+            and request.method == "GET"
+            and request.url.path == "/api/v4/projects/11"
+        ):
+            payload = (
+                _project_payload()
+                if project_payload is _DEFAULT_PROJECT
+                else project_payload
+            )
+            return httpx.Response(200, json=payload)
+        return handler(request)
+
     return GitLabApiClient(
         GitLabClientConfig("https://gitlab.internal"),
         token,
-        transport=httpx.MockTransport(handler),
+        transport=httpx.MockTransport(routing_handler),
     )
 
 
@@ -537,6 +568,162 @@ def test_network_failure_sets_safe_error_state(database):
 
 
 @pytest.mark.parametrize(
+    ("project_response", "expected_error"),
+    [
+        (_project_payload(visibility="public"), SyncValidationError),
+        (_project_payload(visibility="internal"), SyncValidationError),
+        (_project_payload(archived=True), SyncValidationError),
+        (
+            _project_payload(
+                path_with_namespace="customers/renamed-project",
+                web_url="https://gitlab.internal/customers/renamed-project",
+            ),
+            SyncValidationError,
+        ),
+        (
+            _project_payload(
+                web_url="https://gitlab.internal/customers/project-a/"
+            ),
+            SyncValidationError,
+        ),
+        (404, SyncValidationError),
+        (500, GitLabServerError),
+    ],
+    ids=(
+        "public",
+        "internal",
+        "archived",
+        "path-drift",
+        "url-drift",
+        "membership-loss",
+        "network-failure",
+    ),
+)
+def test_project_revalidation_fails_before_issue_read(
+    database, project_response, expected_error
+):
+    session = database()
+    bug, binding = _seed(session, local=_snapshot(title="Local title"))
+    requests = []
+
+    def handler(request):
+        requests.append((request.method, request.url.path))
+        if request.url.path == "/api/v4/projects/11":
+            if isinstance(project_response, int):
+                return httpx.Response(project_response, json={})
+            return httpx.Response(200, json=project_response)
+        return httpx.Response(200, json=_remote_payload(_snapshot()))
+
+    with _client(handler, project_payload=None) as client:
+        with pytest.raises(expected_error):
+            GitLabSyncService(client).preview(session, bug.id)
+
+    assert requests == [("GET", "/api/v4/projects/11")]
+    assert binding.sync_state == "error"
+    session.close()
+
+
+def test_project_drift_between_preview_and_confirm_blocks_issue_read_and_put(database):
+    session = database()
+    bug, binding = _seed(session, local=_snapshot(title="Local title"))
+    issue = _remote_payload(_snapshot())
+    project_reads = 0
+    issue_methods = []
+
+    def handler(request):
+        nonlocal project_reads
+        if request.url.path == "/api/v4/projects/11":
+            project_reads += 1
+            payload = (
+                _project_payload()
+                if project_reads == 1
+                else _project_payload(visibility="public")
+            )
+            return httpx.Response(200, json=payload)
+        issue_methods.append(request.method)
+        return httpx.Response(200, json=issue)
+
+    with _client(handler, project_payload=None) as client:
+        service = GitLabSyncService(client)
+        preview = service.preview(session, bug.id)
+        with pytest.raises(SyncValidationError):
+            service.confirm(session, preview)
+
+    assert preview.action == "push"
+    assert project_reads == 2
+    assert issue_methods == ["GET"]
+    assert binding.sync_state == "error"
+    session.close()
+
+
+def test_project_revalidation_failure_immediately_before_put_blocks_write(database):
+    session = database()
+    bug, binding = _seed(session, local=_snapshot(title="Local title"))
+    issue = _remote_payload(_snapshot())
+    project_reads = 0
+    issue_methods = []
+
+    def handler(request):
+        nonlocal project_reads
+        if request.url.path == "/api/v4/projects/11":
+            project_reads += 1
+            if project_reads == 3:
+                return httpx.Response(500, json={})
+            return httpx.Response(200, json=_project_payload())
+        issue_methods.append(request.method)
+        return httpx.Response(200, json=issue)
+
+    with _client(handler, project_payload=None) as client:
+        service = GitLabSyncService(client)
+        preview = service.preview(session, bug.id)
+        with pytest.raises(GitLabServerError):
+            service.confirm(session, preview)
+
+    assert preview.action == "push"
+    assert project_reads == 3
+    assert issue_methods == ["GET", "GET"]
+    assert binding.sync_state == "error"
+    session.close()
+
+
+def test_unchanged_private_project_allows_verified_issue_write(database):
+    session = database()
+    bug, binding = _seed(session, local=_snapshot(title="Local title"))
+    issue = _remote_payload(_snapshot())
+    requests = []
+
+    def handler(request):
+        requests.append((request.method, request.url.path))
+        if request.url.path == "/api/v4/projects/11":
+            return httpx.Response(200, json=_project_payload())
+        if request.method == "PUT":
+            body = json.loads(request.read())
+            issue.update(
+                {key: value for key, value in body.items() if key != "state_event"}
+            )
+            issue["updated_at"] = "2026-11-25T12:01:00Z"
+        return httpx.Response(200, json=issue)
+
+    with _client(handler, project_payload=None) as client:
+        service = GitLabSyncService(client)
+        preview = service.preview(session, bug.id)
+        result = service.confirm(session, preview)
+
+    assert result.pushed is True
+    assert binding.sync_state == "synced"
+    assert requests == [
+        ("GET", "/api/v4/projects/11"),
+        ("GET", "/api/v4/projects/11/issues/7"),
+        ("GET", "/api/v4/projects/11"),
+        ("GET", "/api/v4/projects/11/issues/7"),
+        ("GET", "/api/v4/projects/11"),
+        ("PUT", "/api/v4/projects/11/issues/7"),
+        ("GET", "/api/v4/projects/11/issues/7"),
+    ]
+    session.close()
+
+
+@pytest.mark.parametrize(
     ("base_status", "local_status", "remote_status", "expected_status"),
     [
         ("Новый", "Новый", "Закрыт", "Закрыт"),
@@ -585,13 +772,14 @@ def test_missing_issue_can_be_closed_locally_and_marks_remote_missing(database):
             )
         return httpx.Response(404, json={})
 
-    with _client(handler) as client:
+    with _client(handler, project_payload=None) as client:
         service = GitLabSyncService(client)
         with pytest.raises(SyncRemoteMissingError, match="переопубликовать"):
             service.preview(session, bug.id)
         result = service.close_missing_remote(session, bug.id)
 
     assert methods == [
+        ("GET", "/api/v4/projects/11"),
         ("GET", "/api/v4/projects/11/issues/7"),
         ("GET", "/api/v4/projects/11"),
         ("GET", "/api/v4/projects/11"),
