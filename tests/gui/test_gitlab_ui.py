@@ -409,6 +409,27 @@ def test_settings_keep_origin_ca_and_token_in_runtime_only(qtbot, session):
     controller.shutdown()
 
 
+def test_existing_managed_labels_still_confirm_project_readiness(
+    qtbot, session, monkeypatch
+):
+    controller = GitLabSessionController(session_factory=lambda: session)
+    dialog = GitLabSettingsDialog(session, controller)
+    qtbot.addWidget(dialog)
+    starts = []
+    monkeypatch.setattr(
+        dialog,
+        "_start",
+        lambda operation, succeeded: starts.append((operation, succeeded)),
+    )
+    preview = SimpleNamespace(local_project_id=1, missing_labels=())
+
+    dialog._labels_preview_ready(preview)
+
+    assert len(starts) == 1
+    assert starts[0][1] == dialog._labels_bootstrapped
+    controller.shutdown()
+
+
 class _DummyClient:
     def close(self):
         pass
