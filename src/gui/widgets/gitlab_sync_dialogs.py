@@ -109,6 +109,12 @@ class SyncPreviewDialog(QDialog):
             QLabel(
                 f"Действие: {preview.action}; Issue !{preview.issue_iid}. "
                 "Запись выполняется только после подтверждения."
+                + (
+                    "\nПоследний snapshot восстановлен из текущего Issue. "
+                    "Локальные отличия показаны как изменения для отправки."
+                    if getattr(preview, "base_recovered", False)
+                    else ""
+                )
             )
         )
         snapshot_fields = tuple(

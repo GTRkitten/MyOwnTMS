@@ -964,7 +964,13 @@ class MainWindow(QMainWindow):
         if preview.action == "none":
             self.session.expire_all()
             self.load_artifacts()
-            QMessageBox.information(self, "GitLab", "Локальная и remote версии совпадают")
+            message = (
+                "Последний snapshot восстановлен из GitLab. Локальная и remote "
+                "версии совпадают."
+                if getattr(preview, "base_recovered", False)
+                else "Локальная и remote версии совпадают"
+            )
+            QMessageBox.information(self, "GitLab", message)
             return
 
         resolutions = None
