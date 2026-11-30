@@ -3,8 +3,10 @@
 **Статус документа:** baseline v1.0 подтверждён чтением исходного кода;
 test foundation, SQLite migrations, GitLab API boundary, project bootstrap,
 resumable publish, explicit sync и PySide6 UX из `TASK-GL-001`–006 реализованы
-локально; local packaging preflight из `TASK-GL-007` выполнен, Windows/LAN
-acceptance остаётся `NOT RUN`.
+локально; remote publish/upload и синхронизация schema-compatible изменений,
+включая board-переходы через managed labels, подтверждены владельцем. Local
+packaging preflight из `TASK-GL-007` выполнен; воспроизводимый remote/Windows
+acceptance остаётся частичным.
 
 **Дата актуализации:** 2026-11-30
 
@@ -16,8 +18,9 @@ acceptance остаётся `NOT RUN`.
 
 Главный сценарий v1.1: оператор быстро фиксирует сообщение заказчика локально,
 дополняет его до структурированного баг-репорта и явно публикует в приватный
-GitLab Issue. Передача в интернет запрещена; GitLab доступен только в доверенной
-локальной сети.
+GitLab Issue. GitLab-нода может находиться в LAN или быть доступна через
+интернет; разрешена передача только на явно настроенный доверенный HTTPS origin
+после preview и подтверждения пользователя.
 
 ## Users and Stakeholders
 
@@ -26,8 +29,8 @@ GitLab Issue. Передача в интернет запрещена; GitLab д
 - **Внутренняя команда:** работает с опубликованными Issue через GitLab.
 - **Заказчик:** сообщает о проблеме оператору, но не получает доступ к GitLab в
   рамках v1.1.
-- **Администратор GitLab:** обеспечивает приватные проекты, HTTPS, внутренний
-  CA и сетевую изоляцию инстанса.
+- **Администратор GitLab:** обеспечивает приватные проекты, HTTPS, учётные
+  записи/роли, сертификат и защиту доступной по сети ноды.
 
 ## Success Criteria
 
@@ -41,7 +44,7 @@ GitLab Issue. Передача в интернет запрещена; GitLab д
 6. Параллельные изменения одного поля не перезаписываются молча.
 7. Личный GitLab-токен не сохраняется на диск и не попадает в логи.
 8. Приложение не обращается ни к каким внешним адресам, кроме заранее
-   настроенного GitLab origin в локальной сети.
+   настроенного доверенного GitLab origin.
 9. Существующие SQLite-данные и вложения сохраняются при обновлении.
 
 ## Scope / Out-of-Scope
@@ -66,7 +69,8 @@ GitLab Issue. Передача в интернет запрещена; GitLab д
 
 - Быстрый локальный черновик баг-репорта.
 - Необязательные метаданные источника сообщения.
-- Один GitLab Self-Managed instance и несколько приватных проектов.
+- Один GitLab Self-Managed instance в LAN или на удалённой ноде через интернет
+  и несколько приватных проектов.
 - Личный PAT каждого оператора, существующий только в памяти процесса.
 - Явная настройка и проверка проектов.
 - Явная подготовка labels после preview и подтверждения.
@@ -82,8 +86,10 @@ GitLab Issue. Передача в интернет запрещена; GitLab д
 
 ### Out-of-Scope v1.1
 
-- GitLab.com и любые внешние SaaS-хранилища.
-- Развёртывание и администрирование GitLab Self-Managed.
+- GitLab.com и другие SaaS-хранилища; поддерживается только явно настроенная
+  GitLab Self-Managed нода.
+- Автоматизированное развёртывание и администрирование GitLab Self-Managed из
+  MyOwnTMS.
 - Фоновая или периодическая синхронизация.
 - Массовая синхронизация нескольких выбранных баг-репортов; она отложена до
   v1.2 и не должна неявно запускаться при множественном выборе в v1.1.
@@ -121,7 +127,8 @@ GitLab Issue. Передача в интернет запрещена; GitLab д
 
 ### FR-3: GitLab instance и токен
 
-1. v1.1 поддерживает один GitLab Self-Managed origin.
+1. v1.1 поддерживает один GitLab Self-Managed origin, доступный по LAN или через
+   интернет.
 2. URL должен использовать HTTPS; HTTP допускается только для автоматизированных
    тестов на loopback.
 3. Можно указать путь к внутреннему CA bundle.
@@ -129,10 +136,11 @@ GitLab Issue. Передача в интернет запрещена; GitLab д
 5. PAT вводится при первом сетевом действии в текущем сеансе.
 6. PAT хранится только в памяти, очищается при завершении процесса и никогда не
    записывается в SQLite, QSettings, файлы, логи или crash reports.
-7. Для обычного PAT требуется минимально необходимый доступ к выбранным
-   проектам и REST API. Если установленная версия GitLab поддерживает
-   fine-grained token, предпочтительны права только на Issues, Labels, Projects
-   read и Markdown uploads.
+7. Для обычного PAT текущему REST-сценарию требуется scope `api` и минимально
+   необходимая роль в выбранных проектах для чтения проекта, создания/изменения
+   Issues, labels и Markdown uploads. Если установленная версия GitLab
+   поддерживает совместимый fine-grained token, предпочтительны только эти
+   операции.
 
 ### FR-4: Проекты и labels
 
@@ -281,15 +289,20 @@ GitLab Issue. Передача в интернет запрещена; GitLab д
 
 ## Non-Functional Requirements
 
-### NFR-1: Network isolation
+### NFR-1: Network boundary
 
-- GitLab располагается в LAN/VLAN без маршрута в интернет.
-- Firewall является основной границей egress deny; проверка origin в приложении
-  — дополнительная защита.
-- API client обращается только к заранее настроенному origin.
+- GitLab располагается в доверенной LAN/VLAN либо на контролируемой
+  Self-Managed ноде, доступной через интернет по HTTPS.
+- API client обращается только к заранее настроенному origin; origin не содержит
+  `/api/v4`, путь проекта или Git remote URL.
 - Redirects отключены; URL из ответа GitLab не используется как новый API host.
-- Внешние webhooks, SMTP, CI runners, cloud object storage, telemetry и GitLab
-  Duo не входят в контур.
+- TLS verification обязательна. Публичный сертификат проверяется системным
+  trust store, внутренний — явно выбранным CA bundle.
+- Для internet-facing ноды применяются Private projects, минимальные права,
+  ограничение доступа, обновления и мониторинг; для LAN при необходимости
+  добавляются firewall/egress controls.
+- Webhooks, SMTP, CI runners, cloud object storage, telemetry и GitLab Duo не
+  используются приложением и не входят в его integration boundary.
 
 ### NFR-2: Security and privacy
 
@@ -393,18 +406,20 @@ explicit sync service добавлены в `TASK-GL-005`.
 
 Подробный порядок, DoD и команды проверки находятся в
 [`SESSION_BRIEF_GITLAB_ISSUES.md`](SESSION_BRIEF_GITLAB_ISSUES.md).
+Его LAN-only формулировки являются историческим baseline; актуальная политика
+удалённой Self-Managed ноды задана этим SRS.
 
 | Task | Outcome | Status |
 |---|---|---|
 | TASK-DOC-001 | SRS, CONTEXT и implementation brief | Implemented locally |
 | TASK-SEC-001 | Runtime/user data больше не отслеживаются Git | Local hygiene PASS; commit и remote уже существуют, push status не проверялся |
 | TASK-GL-001 | Test foundation и безопасные SQLite migrations | Implemented locally; focused tests PASS |
-| TASK-GL-002 | GitLab API client, TLS и session-only token | Implemented locally; MockTransport tests PASS |
-| TASK-GL-003 | Project profiles и label bootstrap | Implemented locally; service/API tests PASS |
-| TASK-GL-004 | Resumable publish и image uploads | Implemented locally; focused tests PASS |
-| TASK-GL-005 | Pull/push и field-level conflicts | Implemented locally; focused tests PASS |
-| TASK-GL-006 | PySide6 UX интеграции | Implemented locally; текущий GUI suite NOT RUN — `PySide6`/`pytest-qt` отсутствуют |
-| TASK-GL-007 | Windows package и LAN acceptance | Local packaging preflight PASS; Windows/LAN NOT RUN |
+| TASK-GL-002 | GitLab API client, TLS и session-only token | MockTransport PASS; remote HTTPS USER-CONFIRMED |
+| TASK-GL-003 | Project profiles и label bootstrap | Tests PASS; remote labels/board happy path USER-CONFIRMED |
+| TASK-GL-004 | Resumable publish и image uploads | Tests PASS; remote publish/upload USER-CONFIRMED |
+| TASK-GL-005 | Pull/push и field-level conflicts | Tests PASS; schema/board sync USER-CONFIRMED |
+| TASK-GL-006 | PySide6 UX интеграции | Headless GUI suite PASS; основной remote GUI flow USER-CONFIRMED |
+| TASK-GL-007 | Package и environment acceptance | Packaging preflight PASS; remote PARTIAL; Windows NOT RUN |
 
 ## Testing and Acceptance Criteria
 
@@ -429,30 +444,44 @@ explicit sync service добавлены в `TASK-GL-005`.
 6. Параллельный edit одного поля вызывает conflict dialog.
 7. Закрытие работает в обе стороны.
 8. После перезапуска PAT запрашивается снова.
-9. EXE на чистой Windows-машине доверяет внутреннему CA.
+9. EXE на чистой Windows-машине проверяет публичный сертификат через системный
+   trust store либо доверяет явно выбранному внутреннему CA bundle.
 10. Network capture показывает соединения только с настроенным GitLab origin.
 
-Текущий локальный evidence 2026-11-26 относится к commit
-`8a88b6b1400f5d1c30558f7ffe060e2ef4144336` плюс незакоммиченным изменениям
-защиты labels, lifecycle вложений и published-Draft guard. Ветка — `dev`,
-`origin` настроен на GitHub; факт push текущего snapshot не проверялся.
-Runtime/user paths в index отсутствуют; denylist, redacted worktree/history
-secret scan, `compileall` и `git diff --check` — **PASS**.
+Remote evidence 2026-11-30, сообщённый владельцем проекта:
 
-Неграфический изолированный suite 2026-11-30 — **119 passed**. Добавлены
+- публикация баг-репортов/вложений на удалённую ноду через интернет —
+  **USER-CONFIRMED**;
+- синхронизация изменений, представимых текущей managed schema —
+  **USER-CONFIRMED**;
+- синхронизация перемещения Issue между колонками board после создания labels с
+  точными именами из схемы — **USER-CONFIRMED**;
+- версия/edition ноды, роль, сертификат, trace/logs, timeout/retry, конфликт,
+  outage, restart PAT и network capture — **NOT RECORDED/NOT RUN**.
+
+Это частичное фактическое подтверждение happy path, а не полный воспроизводимый
+acceptance report.
+
+Текущий локальный checkout 2026-11-30: ветка `feature`, HEAD
+`888846dd792996da66b535af66f2b4e70612d43e`, `origin` настроен на GitHub; факт
+push текущего snapshot не проверялся. Runtime/user paths в index отсутствуют.
+Исторические denylist, redacted worktree/history secret scan, `compileall` и
+`git diff --check` — **PASS** для зафиксированных запусков.
+
+Неграфический изолированный suite 2026-11-30 — **121 passed**. Добавлены
 regressions для membership-only project inventory, понятных token/project
 ошибок, различимых повреждений managed block, локального закрытия удалённого
 Issue, явного re-publish с новым marker и восстановления отсутствующего
-`base_snapshot` из проверенного remote Issue. В GUI-файле добавлены focused tests,
-включая post-publish Draft guard и selection-state regression, но текущий GUI
-suite — **NOT RUN**: в доступных interpreter отсутствуют `PySide6`/`pytest-qt`.
-Исторический запуск Qt также останавливался без системной `libEGL.so.1`.
+`base_snapshot` из проверенного remote Issue. Полный изолированный headless suite
+во временном окружении с `libEGL.so.1` из `/tmp` — **137 passed**; системные
+библиотеки при этом не изменялись.
 
 Исторический Linux packaging preflight из `TASK-GL-007` остаётся PASS для
 зафиксированного в acceptance report snapshot, но bundle после последних
 незакоммиченных source-изменений не пересобирался. Реальная legacy/runtime DB,
-GitLab CI, manual responsiveness, clean Windows, реальный GitLab/TLS/role, LAN,
-migration/rollback drill и Windows EXE acceptance — **NOT RUN**. Подробности:
+GitLab CI, систематический remote TLS/role smoke, manual responsiveness, clean
+Windows, migration/rollback drill и Windows EXE acceptance — **NOT RUN**.
+Подробности исторического LAN-плана:
 [`GITLAB_V1_1_ACCEPTANCE.md`](GITLAB_V1_1_ACCEPTANCE.md).
 
 ## Known Issues and Risks
@@ -461,9 +490,10 @@ migration/rollback drill и Windows EXE acceptance — **NOT RUN**. Подроб
 
 Clean import не содержит `dist/data/tms.db`, пользовательские изображения,
 build/dist outputs, Python bytecode, raw `context/` или исходную Git history;
-denylist не допускает их повторное отслеживание. Сейчас commit и GitHub remote
-уже существуют, но содержимое внешнего remote и факт push текущего snapshot в
-этой локальной проверке не исследовались. Старые blobs могут сохраняться во
+denylist не допускает их повторное отслеживание. Сейчас ветка `feature`, HEAD
+`888846dd792996da66b535af66f2b4e70612d43e` и GitHub remote уже существуют, но
+содержимое внешнего remote и факт push текущего snapshot в этой локальной
+проверке не исследовались. Старые blobs могут сохраняться во
 внешних clones/caches после предыдущей публикации; их удаление и возможная
 privacy/credential remediation требуют отдельного решения.
 
@@ -475,15 +505,17 @@ idempotent label bootstrap, managed block/labels, uncertain create recovery,
 resumable uploads, pre-publish label drift, durable attachment removal и
 attachment conflict, pure three-way merge, explicit pull/push, conflicts,
 Close/Reopen, published-Draft/delete guards, remote deletion и post-PUT control
-read. PySide6 regressions присутствуют в source, но на текущем host не запущены.
-Manual GUI responsiveness, реальный GitLab/TLS и Windows EXE ещё не покрыты. Local Linux
-packaging preflight выполнен, но environment acceptance остаётся открытой частью
-`TASK-GL-007`.
+read. Headless PySide6 regressions запускались в одноразовом окружении; manual
+GUI responsiveness, систематические remote failure paths и Windows EXE ещё не
+покрыты. Local Linux packaging preflight выполнен, но environment acceptance
+остаётся открытой частью `TASK-GL-007`.
 
-### KR-3: GitLab is not deployed yet
+### KR-3: Remote GitLab evidence is incomplete
 
-Версия, edition, CA, roles, limits и offline settings реального GitLab ещё не
-проверены. Реальное acceptance остаётся `NOT RUN` до отдельного стенда.
+Удалённая GitLab-нода используется через интернет, однако её version/edition,
+роль оператора, certificate chain, limits и hardening не зафиксированы в
+acceptance report. Happy path подтверждён владельцем, failure/security/Windows
+матрица остаётся открытой.
 
 ## Decision Records
 
@@ -538,9 +570,22 @@ HTTP boundary реализуется отдельным adapter, а вызовы
 поэлементные конфликты и частичные результаты массовой синхронизации требуют
 отдельного UX и реализуются не ранее v1.2.
 
+### DR-11: Доверенный Self-Managed origin вместо LAN-only
+
+Первоначальное ограничение только изолированной LAN заменено фактическим
+сценарием удалённой Self-Managed ноды через интернет. Security boundary теперь
+опирается на HTTPS, один явно настроенный origin, Private projects, личный PAT с
+минимальными правами и явные preview/confirm; произвольные SaaS и дополнительные
+origins по-прежнему не поддерживаются.
+
 ## Interview Log
 
-- Утечка означает запрет передачи артефактов в интернет; LAN разрешена.
+- Историческое исходное требование запрещало передачу артефактов в интернет и
+  разрешало только LAN.
+- На 2026-11-30 владелец разрешил и фактически использует удалённую
+  GitLab Self-Managed ноду через интернет; это заменяет LAN-only ограничение.
+- Публикация/загрузка, schema-compatible sync и board-переходы через точные
+  managed labels подтверждены владельцем.
 - Выбран вариант GitLab Issues как центральная модель опубликованных багов.
 - Баг первоначально создаёт оператор в MyOwnTMS.
 - В v1.1 синхронизируются только баги и изображения.
@@ -556,6 +601,7 @@ HTTP boundary реализуется отдельным adapter, а вызовы
   быть удалён как локальная копия.
 - Label bootstrap выполняется только после preview и подтверждения.
 - SRS описывает весь MyOwnTMS и расширение v1.1.
-- GitLab ещё не развёрнут.
+- Точная version/edition/configuration используемой remote-ноды не внесена в
+  воспроизводимый acceptance report.
 - Для приёма бага добавляются канал и внешний номер без контакта заказчика.
 - Очистка отслеживаемых runtime/user files включена как P0 до интеграции.
