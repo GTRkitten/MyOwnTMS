@@ -166,6 +166,7 @@ class SyncPreview:
     merged_attachment_markdown: tuple[str, ...]
     pending_attachment_removals: tuple[str, ...]
     _remote_issue: _RemoteIssue
+    base_recovered: bool = False
 
 
 @dataclass(frozen=True)
@@ -454,8 +455,11 @@ class GitLabSyncService:
 
     def preview(self, session: Session, bug_report_id: str) -> SyncPreview:
         bug, binding, project = self._binding(session, bug_report_id)
-        base_state = _base_state(binding.base_snapshot)
-        base = base_state.snapshot
+        base_state = (
+            _base_state(binding.base_snapshot)
+            if binding.base_snapshot
+            else None
+        )
         local = _local_snapshot(bug)
         try:
             remote = self._fetch_remote(binding, project)
@@ -469,6 +473,18 @@ class GitLabSyncService:
             if isinstance(error, ManagedBlockError):
                 raise SyncRemoteStateError(_managed_block_user_message(error)) from error
             raise
+
+        base_recovered = base_state is None
+        if base_state is None:
+            base_state = _BaseState(
+                snapshot=remote.snapshot,
+                attachment_markdown=remote.attachment_markdown,
+                pending_attachment_removals=(),
+            )
+            binding.base_snapshot = _snapshot_json(
+                remote.snapshot, remote.attachment_markdown
+            )
+        base = base_state.snapshot
 
         merge = three_way_merge(base, local, remote.snapshot)
         local_attachments = _local_attachment_markdown(base_state)
@@ -541,6 +557,7 @@ class GitLabSyncService:
             merged_attachment_markdown=merged_attachments,
             pending_attachment_removals=base_state.pending_attachment_removals,
             _remote_issue=remote,
+            base_recovered=base_recovered,
         )
 
     def confirm(

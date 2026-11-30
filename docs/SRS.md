@@ -221,7 +221,12 @@ GitLab Issue. Передача в интернет запрещена; GitLab д
    actual result, environment, source metadata, status, priority и severity.
 8. Текст GitLab description вне managed block сохраняется без изменений.
 9. Отсутствующий или повреждённый managed block запрещает автоматическую запись.
-10. В v1.1 команда синхронизации применяется ровно к одному выбранному
+10. Если binding и корректный remote Issue существуют, но локальный
+    `base_snapshot` отсутствует, Sync восстанавливает baseline из проверенного
+    remote Issue. Локальные отличия после этого показываются как изменения для
+    отправки и требуют обычного preview/подтверждения. Повреждённый snapshot
+    автоматически не восстанавливается.
+11. В v1.1 команда синхронизации применяется ровно к одному выбранному
     опубликованному баг-репорту. Массовая синхронизация планируется для v1.2.
 
 ### FR-8: Статусы и жизненный цикл
@@ -431,10 +436,11 @@ explicit sync service добавлены в `TASK-GL-005`.
 Runtime/user paths в index отсутствуют; denylist, redacted worktree/history
 secret scan, `compileall` и `git diff --check` — **PASS**.
 
-Неграфический изолированный suite 2026-11-30 — **118 passed**. Добавлены
+Неграфический изолированный suite 2026-11-30 — **119 passed**. Добавлены
 regressions для membership-only project inventory, понятных token/project
 ошибок, различимых повреждений managed block, локального закрытия удалённого
-Issue и явного re-publish с новым marker. В GUI-файле добавлены focused tests,
+Issue, явного re-publish с новым marker и восстановления отсутствующего
+`base_snapshot` из проверенного remote Issue. В GUI-файле добавлены focused tests,
 включая post-publish Draft guard и selection-state regression, но текущий GUI
 suite — **NOT RUN**: в доступных interpreter отсутствуют `PySide6`/`pytest-qt`.
 Исторический запуск Qt также останавливался без системной `libEGL.so.1`.

@@ -454,10 +454,36 @@ def test_corrupt_or_unknown_managed_block_fails_closed(database, corruption):
     session.close()
 
 
-def test_missing_or_corrupt_base_snapshot_fails_before_network(database):
+def test_missing_base_snapshot_is_recovered_from_valid_remote_before_preview(database):
+    session = database()
+    bug, binding = _seed(session, local=_snapshot(title="Local title"))
+    binding.base_snapshot = None
+    session.commit()
+    issue = _remote_payload(_snapshot())
+    handler, calls = _stateful_handler(issue)
+
+    with _client(handler) as client:
+        service = GitLabSyncService(client)
+        preview = service.preview(session, bug.id)
+
+        assert preview.base_recovered is True
+        assert preview.action == "push"
+        assert preview.base == _snapshot()
+        assert calls == ["GET"]
+        assert json.loads(binding.base_snapshot)["title"] == "Checkout fails"
+
+        result = service.confirm(session, preview)
+
+    assert result.pushed is True
+    assert issue["title"] == "[BUG-251126-001] Local title"
+    assert binding.sync_state == "synced"
+    session.close()
+
+
+def test_corrupt_base_snapshot_still_fails_before_network(database):
     session = database()
     bug, binding = _seed(session)
-    binding.base_snapshot = None
+    binding.base_snapshot = "not-json"
     session.commit()
     requests = []
 

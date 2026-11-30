@@ -163,6 +163,9 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
 - `GitLabSyncService` повторно проверяет local/remote перед подтверждением,
   сохраняет внешний Markdown и unmanaged labels, а после каждого PUT выполняет
   контрольный GET.
+- Отсутствующий `base_snapshot` восстанавливается из полностью проверенного
+  связанного Issue; локальные отличия остаются в preview и не отправляются без
+  подтверждения. Повреждённый snapshot остаётся fail-closed.
 - Corrupt/missing/unknown managed block и несогласованные managed labels/state
   fail-closed с отдельными инструкциями по восстановлению схемы. Issue `404`
   повторно проверяет доступ к project: отсутствие членства показывается
@@ -179,8 +182,8 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
   `base/local/remote`; concurrent remote edit требует explicit choice.
 - Hard-delete и возврат в `Черновик` любого GitLab-bound bug заблокированы на
   service boundary.
-- Неграфический suite после recovery/membership regressions 2026-11-30:
-  `118 passed`. Реальный GitLab/TLS/LAN и GUI conflict flow — **NOT RUN**.
+- Неграфический suite после snapshot recovery regression 2026-11-30:
+  `119 passed`. Реальный GitLab/TLS/LAN и GUI conflict flow — **NOT RUN**.
 
 ### TASK-GL-006
 

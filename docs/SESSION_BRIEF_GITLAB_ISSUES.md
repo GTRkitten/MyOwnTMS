@@ -303,6 +303,9 @@ internal CA, LAN, GUI conflict flow и Windows EXE — NOT RUN.
 
 **DoD:**
 1. Сохраняется normalized base snapshot последней успешной sync.
+   Если snapshot отсутствует при существующем валидном Issue, baseline
+   восстанавливается из remote, а локальные отличия требуют обычного preview;
+   повреждённый snapshot автоматически не восстанавливается.
 2. Реализован pure three-way merge `base/local/remote`.
 3. Remote-only применяется локально; local-only отправляется после preview.
 4. Non-overlapping changes объединяются с итоговым preview.
@@ -357,6 +360,13 @@ project profiles из `GET /projects?membership=true`; до проверки PAT
 Issue получает новый marker. Ошибки `401`, project `404` и три класса поломки
 managed block получили предметные сообщения. Неграфический изолированный suite
 — **118 passed**; GUI/real GitLab/Windows — **NOT RUN**.
+
+**Snapshot recovery evidence 2026-11-30:** существующий binding с валидным
+Issue и отсутствующим `base_snapshot` восстанавливает baseline только после GET
+и полной проверки managed schema/identity. Локальные отличия отображаются как
+`push` и отправляются только после подтверждения; повреждённый JSON остаётся
+fail-closed до сети. Неграфический suite — **119 passed**; GUI/real GitLab —
+**NOT RUN**.
 
 ## TASK-GL-006 — PySide6 UX
 
