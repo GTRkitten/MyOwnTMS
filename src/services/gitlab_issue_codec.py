@@ -153,6 +153,15 @@ def _source_text(content: ManagedIssueContent) -> str:
     return f"Канал: {channel}\nВнешняя ссылка: {reference}"
 
 
+def _parse_source_line(line: str, label: str) -> str | None:
+    prefix = f"{label}:"
+    if line == prefix:
+        return None
+    if not line.startswith(f"{prefix} "):
+        raise ManagedBlockFormatError("Managed source metadata is invalid")
+    return line[len(prefix) + 1 :] or None
+
+
 def serialize_managed_block(content: ManagedIssueContent) -> str:
     """Serialize one canonical versioned block without any surrounding text."""
 
@@ -242,14 +251,10 @@ def parse_managed_document(description: str) -> ParsedManagedDocument:
         values.append(_unescape_section_text(body[value_start:value_end]))
 
     source_lines = values[5].split("\n")
-    if (
-        len(source_lines) != 2
-        or not source_lines[0].startswith("Канал: ")
-        or not source_lines[1].startswith("Внешняя ссылка: ")
-    ):
+    if len(source_lines) != 2:
         raise ManagedBlockFormatError("Managed source metadata is invalid")
-    channel = source_lines[0][len("Канал: ") :] or None
-    reference = source_lines[1][len("Внешняя ссылка: ") :] or None
+    channel = _parse_source_line(source_lines[0], "Канал")
+    reference = _parse_source_line(source_lines[1], "Внешняя ссылка")
     attachments = tuple(line for line in values[6].split("\n") if line)
     block = description[begin.start() : end.end()]
     return ParsedManagedDocument(
