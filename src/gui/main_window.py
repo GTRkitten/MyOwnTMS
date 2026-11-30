@@ -647,13 +647,30 @@ class MainWindow(QMainWindow):
         item = self.bug_reports_table.item(row, 0)
         bug = BugReportService.get_by_id(self.session, item.text()) if item else None
         binding = bug.gitlab_binding if bug is not None else None
+        has_project_access = self._has_gitlab_project_access(
+            bug.gitlab_project_id if bug is not None else None
+        )
         self.sync_btn.setEnabled(
             self.gitlab_controller is not None
             and binding is not None
             and binding.issue_iid is not None
+            and has_project_access
         )
         self.open_gitlab_btn.setEnabled(
-            binding is not None and bool(binding.issue_web_url)
+            binding is not None
+            and bool(binding.issue_web_url)
+            and has_project_access
+        )
+
+    def _has_gitlab_project_access(self, local_project_id):
+        if local_project_id is None:
+            return True
+        if not hasattr(self.gitlab_controller, "accessible_project_ids"):
+            return True
+        accessible_ids = self.gitlab_controller.accessible_project_ids
+        return (
+            accessible_ids is not None
+            and local_project_id in accessible_ids
         )
     
     def get_current_table(self):
@@ -714,17 +731,6 @@ class MainWindow(QMainWindow):
                 updated_from=updated_from,
                 updated_to=updated_to
             )
-            if hasattr(self.gitlab_controller, "accessible_project_ids"):
-                accessible_ids = self.gitlab_controller.accessible_project_ids
-                artifacts = [
-                    bug
-                    for bug in artifacts
-                    if bug.gitlab_project_id is None
-                    or (
-                        accessible_ids is not None
-                        and bug.gitlab_project_id in accessible_ids
-                    )
-                ]
             # Применяем сортировку
             artifacts = self.sort_artifacts(artifacts, 'bug_report')
             self.fill_bug_reports_table(artifacts)
@@ -814,7 +820,12 @@ class MainWindow(QMainWindow):
             self.bug_reports_table.setItem(row, 2, QTableWidgetItem(br.status))
             self.bug_reports_table.setItem(row, 3, QTableWidgetItem(br.priority))
             self.bug_reports_table.setItem(row, 4, QTableWidgetItem(br.severity))
-            project_name = br.gitlab_project.display_name if br.gitlab_project else "—"
+            if br.gitlab_project is None:
+                project_name = "—"
+            elif self._has_gitlab_project_access(br.gitlab_project_id):
+                project_name = br.gitlab_project.display_name
+            else:
+                project_name = "Недоступен текущему пользователю"
             sync_state = br.gitlab_binding.sync_state if br.gitlab_binding else "local_only"
             self.bug_reports_table.setItem(row, 5, QTableWidgetItem(project_name))
             self.bug_reports_table.setItem(row, 6, QTableWidgetItem(sync_state))
