@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from src.database.models import GitLabProject
-from src.integrations.gitlab_client import GitLabApiClient
+from src.integrations.gitlab_client import GitLabApiClient, GitLabNotFoundError
 
 
 class GitLabProjectServiceError(Exception):
@@ -36,6 +36,10 @@ class GitLabProjectNotConfiguredError(GitLabProjectServiceError):
 
 class GitLabProjectInactiveError(GitLabProjectServiceError):
     """The requested local profile is disabled."""
+
+
+class GitLabProjectMembershipError(GitLabProjectServiceError):
+    """The current GitLab user is not a member of the selected project."""
 
 
 class GitLabProjectAlreadyConfiguredError(GitLabProjectServiceError):
@@ -210,6 +214,45 @@ class GitLabProjectService:
                 "GitLab project changed after local validation"
             )
 
+    def accessible_project_ids(self, session: Session) -> frozenset[int]:
+        """Return local profile IDs visible through current-user membership."""
+
+        remote_ids: set[int] = set()
+        for page in range(1, 101):
+            payload = self._client.list_member_projects(page=page)
+            for item in payload:
+                if not isinstance(item, Mapping):
+                    raise GitLabProjectResponseError(
+                        "GitLab project membership metadata is invalid"
+                    )
+                remote_id = item.get("id")
+                if (
+                    isinstance(remote_id, bool)
+                    or not isinstance(remote_id, int)
+                    or remote_id <= 0
+                ):
+                    raise GitLabProjectResponseError(
+                        "GitLab project membership metadata is invalid"
+                    )
+                remote_ids.add(remote_id)
+            if len(payload) < 100:
+                break
+        else:
+            raise GitLabProjectResponseError(
+                "GitLab project membership result is too large"
+            )
+
+        local_ids = (
+            session.query(GitLabProject.id, GitLabProject.gitlab_project_id)
+            .filter(GitLabProject.is_active.is_(True))
+            .all()
+        )
+        return frozenset(
+            local_id
+            for local_id, gitlab_project_id in local_ids
+            if gitlab_project_id in remote_ids
+        )
+
     def verify_managed_labels(self, project: GitLabProject) -> None:
         """Read back every managed label before an Issue mutation."""
 
@@ -293,7 +336,13 @@ class GitLabProjectService:
     def _get_validated_remote_project(
         self, requested_project_id: int
     ) -> _ValidatedRemoteProject:
-        payload = self._client.get_project(requested_project_id)
+        try:
+            payload = self._client.get_project(requested_project_id)
+        except GitLabNotFoundError as error:
+            raise GitLabProjectMembershipError(
+                "Текущий пользователь GitLab не состоит в проекте или не имеет "
+                "к нему доступа"
+            ) from error
         return self._validate_remote_project(payload, requested_project_id)
 
     def _validate_remote_project(

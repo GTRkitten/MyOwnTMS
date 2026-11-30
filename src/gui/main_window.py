@@ -35,7 +35,7 @@ from src.gui.widgets.gitlab_sync_dialogs import (
     ConflictResolutionDialog,
     SyncPreviewDialog,
 )
-from src.services.gitlab_sync_service import GitLabSyncService
+from src.services.gitlab_sync_service import GitLabSyncService, SyncRemoteMissingError
 
 
 class MainWindow(QMainWindow):
@@ -714,6 +714,17 @@ class MainWindow(QMainWindow):
                 updated_from=updated_from,
                 updated_to=updated_to
             )
+            if hasattr(self.gitlab_controller, "accessible_project_ids"):
+                accessible_ids = self.gitlab_controller.accessible_project_ids
+                artifacts = [
+                    bug
+                    for bug in artifacts
+                    if bug.gitlab_project_id is None
+                    or (
+                        accessible_ids is not None
+                        and bug.gitlab_project_id in accessible_ids
+                    )
+                ]
             # Применяем сортировку
             artifacts = self.sort_artifacts(artifacts, 'bug_report')
             self.fill_bug_reports_table(artifacts)
@@ -876,7 +887,7 @@ class MainWindow(QMainWindow):
         self._gitlab_busy = busy
         self._update_action_states()
 
-    def _start_gitlab_operation(self, operation, succeeded):
+    def _start_gitlab_operation(self, operation, succeeded, failed=None):
         if self._gitlab_busy or self.gitlab_controller is None:
             return
         try:
@@ -885,7 +896,7 @@ class MainWindow(QMainWindow):
             self.gitlab_controller.start(
                 operation,
                 succeeded=succeeded,
-                failed=self._gitlab_failed,
+                failed=failed or self._gitlab_failed,
                 finished=self._gitlab_finished,
             )
         except Exception as error:
@@ -912,6 +923,39 @@ class MainWindow(QMainWindow):
                 session, bug_report_id
             ),
             self._sync_preview_ready,
+            lambda error: self._sync_preview_failed(error, bug_report_id),
+        )
+
+    def _sync_preview_failed(self, error, bug_report_id):
+        if not isinstance(error, SyncRemoteMissingError):
+            self._gitlab_failed(error)
+            return
+        self.session.expire_all()
+        self.load_artifacts()
+        answer = QMessageBox.question(
+            self,
+            "GitLab Issue удалён",
+            f"{error}\n\nЗакрыть баг {bug_report_id} локально?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._start_gitlab_operation(
+            lambda session, client: GitLabSyncService(client).close_missing_remote(
+                session, bug_report_id
+            ),
+            self._remote_missing_closed,
+        )
+
+    @Slot(object)
+    def _remote_missing_closed(self, result):
+        self.session.expire_all()
+        self.load_artifacts()
+        QMessageBox.information(
+            self,
+            "GitLab",
+            f"{result.bug_report_id} закрыт локально. Для восстановления откройте "
+            "его и выполните явную переопубликацию.",
         )
 
     @Slot(object)
