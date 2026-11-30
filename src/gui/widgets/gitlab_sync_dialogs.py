@@ -53,7 +53,12 @@ class PublishPreviewDialog(QDialog):
             QLabel(
                 f"Проект: {preview.project_display_name} "
                 f"({preview.project_path_with_namespace})\n"
-                f"Issue: {preview.issue_title}"
+                f"Issue: {preview.issue_title}\n"
+                + (
+                    "Ранее связанный Issue удалён: будет создан новый Issue."
+                    if getattr(preview, "is_republish", False)
+                    else ""
+                )
             )
         )
 

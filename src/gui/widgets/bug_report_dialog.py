@@ -98,12 +98,20 @@ class BugReportDialog(QDialog):
 
         self.project_combo = QComboBox()
         self.project_combo.addItem("Локально, без GitLab project", None)
-        for project in (
-            self.session.query(GitLabProject)
-            .filter(GitLabProject.is_active.is_(True))
-            .order_by(GitLabProject.display_name)
-            .all()
+        project_query = self.session.query(GitLabProject).filter(
+            GitLabProject.is_active.is_(True)
+        )
+        if (
+            self.gitlab_controller is not None
+            and hasattr(self.gitlab_controller, "accessible_project_ids")
         ):
+            accessible_ids = self.gitlab_controller.accessible_project_ids
+            project_query = (
+                project_query.filter(GitLabProject.id.in_(accessible_ids))
+                if accessible_ids
+                else project_query.filter(False)
+            )
+        for project in project_query.order_by(GitLabProject.display_name).all():
             self.project_combo.addItem(
                 f"{project.display_name} ({project.path_with_namespace})", project.id
             )
@@ -266,6 +274,12 @@ class BugReportDialog(QDialog):
         self.actual_result_input.setText(artifact.actual_result)
         self.environment_input.setText(artifact.environment or "")
         project_index = self.project_combo.findData(artifact.gitlab_project_id)
+        if project_index < 0 and artifact.gitlab_project_id is not None:
+            self.project_combo.addItem(
+                "Проект недоступен текущему пользователю GitLab",
+                artifact.gitlab_project_id,
+            )
+            project_index = self.project_combo.count() - 1
         self.project_combo.setCurrentIndex(max(project_index, 0))
         source_index = self.source_channel_combo.findData(artifact.source_channel)
         self.source_channel_combo.setCurrentIndex(max(source_index, 0))
@@ -413,7 +427,7 @@ class BugReportDialog(QDialog):
         self.session.expire_all()
         self._refresh_gitlab_state()
         QMessageBox.information(
-            self, "GitLab", f"Issue !{result.issue_iid} опубликован"
+            self, "GitLab", f"{self.artifact_id} опубликован"
         )
 
     @Slot(object)

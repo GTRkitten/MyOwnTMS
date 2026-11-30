@@ -28,6 +28,7 @@ from src.services.gitlab_issue_codec import (
 from src.services.gitlab_publish_service import (
     GitLabPublishResumableError,
     GitLabPublishService,
+    PublishRemoteMissingError,
     PublishPreviewStaleError,
     PublishValidationError,
 )
@@ -373,6 +374,63 @@ def test_retry_after_work_item_url_rejection_reuses_existing_issue(
     assert binding.sync_state == "synced"
     assert binding.issue_web_url.endswith("/-/work_items/7")
     assert all(method == "GET" for method, _path in requests)
+    session.close()
+
+
+def test_remote_missing_binding_is_explicitly_republished_as_new_issue(
+    database, tmp_path
+):
+    session = database()
+    bug, project = _seed(session, tmp_path)
+    old_sync_uid = "00000000-0000-4000-8000-000000000004"
+    binding = GitLabBinding(
+        bug_report=bug,
+        project=project,
+        sync_uid=old_sync_uid,
+        issue_id=400,
+        issue_iid=6,
+        issue_web_url="https://gitlab.internal/customers/project-a/-/issues/6",
+        sync_state="synced",
+    )
+    session.add(binding)
+    session.commit()
+    issue = None
+    create_calls = 0
+
+    def handler(request):
+        nonlocal issue, create_calls
+        path = request.url.path
+        if request.method == "GET" and path.endswith("/projects/11"):
+            return httpx.Response(200, json=_project_payload())
+        if request.method == "GET" and path.endswith("/issues/6"):
+            return httpx.Response(404, json={})
+        if request.method == "GET" and path.endswith("/issues"):
+            return httpx.Response(200, json=[])
+        if request.method == "POST" and path.endswith("/issues"):
+            create_calls += 1
+            body = json.loads(request.read())
+            issue = _issue_payload(body["description"], body["labels"].split(","))
+            return httpx.Response(201, json=issue)
+        if request.method == "GET" and path.endswith("/issues/7"):
+            return httpx.Response(200, json=issue)
+        raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+
+    with _client(handler) as client:
+        service = GitLabPublishService(client)
+        preview = service.preview(session, bug.id)
+        assert preview.is_republish is False
+        with pytest.raises(PublishRemoteMissingError, match="Повторите Preview"):
+            service.publish(session, bug.id, preview)
+        assert binding.sync_state == "remote_missing"
+        retry_preview = service.preview(session, bug.id)
+        assert retry_preview.is_republish is True
+        result = service.publish(session, bug.id, retry_preview)
+
+    assert create_calls == 1
+    assert result.issue_iid == 7
+    assert binding.issue_iid == 7
+    assert binding.sync_uid != old_sync_uid
+    assert binding.sync_state == "synced"
     session.close()
 
 

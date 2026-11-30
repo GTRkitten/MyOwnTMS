@@ -37,6 +37,7 @@ from src.services.gitlab_sync_service import (
     SyncBaseSnapshotError,
     SyncConflictResolutionError,
     SyncPreviewStaleError,
+    SyncRemoteMissingError,
     SyncRemoteStateError,
     SyncVerificationError,
     three_way_merge,
@@ -439,8 +440,13 @@ def test_corrupt_or_unknown_managed_block_fails_closed(database, corruption):
             writes.append(request.method)
         return httpx.Response(200, json=issue)
 
+    expected_message = {
+        "missing": "отсутствует служебный блок",
+        "duplicate": "продублирован",
+        "unknown-version": "версия служебного блока",
+    }[corruption]
     with _client(handler) as client:
-        with pytest.raises(SyncRemoteStateError):
+        with pytest.raises(SyncRemoteStateError, match=expected_message):
             GitLabSyncService(client).preview(session, bug.id)
 
     assert writes == []
@@ -533,21 +539,41 @@ def test_close_and_reopen_mapping_in_both_directions(
     session.close()
 
 
-def test_missing_issue_sets_remote_missing_without_republish(database):
+def test_missing_issue_can_be_closed_locally_and_marks_remote_missing(database):
     session = database()
     bug, binding = _seed(session)
     methods = []
 
     def handler(request):
-        methods.append(request.method)
+        methods.append((request.method, request.url.path))
+        if request.url.path.endswith("/projects/11"):
+            return httpx.Response(
+                200,
+                json={
+                    "id": 11,
+                    "path_with_namespace": "customers/project-a",
+                    "web_url": "https://gitlab.internal/customers/project-a",
+                    "visibility": "private",
+                    "archived": False,
+                },
+            )
         return httpx.Response(404, json={})
 
     with _client(handler) as client:
-        with pytest.raises(SyncRemoteStateError, match="republish"):
-            GitLabSyncService(client).preview(session, bug.id)
+        service = GitLabSyncService(client)
+        with pytest.raises(SyncRemoteMissingError, match="переопубликовать"):
+            service.preview(session, bug.id)
+        result = service.close_missing_remote(session, bug.id)
 
-    assert methods == ["GET"]
+    assert methods == [
+        ("GET", "/api/v4/projects/11/issues/7"),
+        ("GET", "/api/v4/projects/11"),
+        ("GET", "/api/v4/projects/11"),
+        ("GET", "/api/v4/projects/11/issues/7"),
+    ]
     assert binding.sync_state == "remote_missing"
+    assert result.status == "Закрыт"
+    assert bug.status == "Закрыт"
     session.close()
 
 

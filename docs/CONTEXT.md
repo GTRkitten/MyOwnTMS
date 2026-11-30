@@ -164,8 +164,12 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
   сохраняет внешний Markdown и unmanaged labels, а после каждого PUT выполняет
   контрольный GET.
 - Corrupt/missing/unknown managed block и несогласованные managed labels/state
-  fail-closed; удалённый/недоступный Issue получает `remote_missing` без
-  auto-republish.
+  fail-closed с отдельными инструкциями по восстановлению схемы. Issue `404`
+  повторно проверяет доступ к project: отсутствие членства показывается
+  отдельно, а удалённый Issue получает `remote_missing`.
+- Для `remote_missing` Sync предлагает подтверждённое локальное закрытие;
+  re-publish создаёт новый Issue и marker только после нового preview и
+  отдельного подтверждения.
 - Close/Reopen синхронизируются через status label + Issue state; каждый
   same-field conflict требует явного выбора local/remote.
 - Обычное service-level редактирование опубликованного бага переводит binding
@@ -175,13 +179,17 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
   `base/local/remote`; concurrent remote edit требует explicit choice.
 - Hard-delete и возврат в `Черновик` любого GitLab-bound bug заблокированы на
   service boundary.
-- Focused sync/lifecycle tests: `27 passed`; полный неграфический suite:
-  `102 passed`. Реальный GitLab/TLS/LAN и GUI conflict flow — **NOT RUN**.
+- Неграфический suite после recovery/membership regressions 2026-11-30:
+  `118 passed`. Реальный GitLab/TLS/LAN и GUI conflict flow — **NOT RUN**.
 
 ### TASK-GL-006
 
 - Добавлены runtime-only настройки origin/internal CA/PAT, проверка соединения,
   управление validated project profiles и preview/confirm bootstrap labels.
+- Список проектов и связанных с ними багов фильтруется по текущему PAT через
+  `membership=true`; до явной проверки соединения GitLab-профили не
+  раскрываются. Project `404` объясняется отсутствием членства/доступа, а `401`
+  — неверным, недействительным или истёкшим PAT.
 - Bug dialog поддерживает неполный `Черновик`, project/source/reference/sync
   state, локальное сохранение и preview/publish. Sync и безопасное открытие
   Issue находятся на main toolbar и доступны только на вкладке баг-репортов для
@@ -193,9 +201,9 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
 - GitLab-операции выполняются через `QThreadPool` с отдельными DB sessions;
   progress/buttons исключают повторный запуск, а Qt auto-disconnect не доставляет
   результат уничтоженному widget.
-- В GUI suite добавлен focused selection-state regression. `compileall` после
-  UX correction 2026-11-27 — **PASS**; текущий pytest-qt запуск — **NOT RUN**:
-  в доступном interpreter отсутствуют `pytest` и `PySide6`. Исторический запуск
+- В GUI suite добавлены focused recovery/membership regressions. `compileall`
+  после correction 2026-11-30 — **PASS**; текущий pytest-qt запуск — **NOT RUN**:
+  в доступных interpreter отсутствуют `PySide6`/`pytest-qt`. Исторический запуск
   также блокировался отсутствующей `libEGL.so.1`.
   Manual responsiveness, real GitLab/TLS/LAN и Windows EXE — **NOT RUN**.
 
@@ -225,7 +233,7 @@ Runtime-данные лежат рядом с EXE в `data/`, а при запу
 | TASK-GL-003 | Implemented locally — service/API tests PASS; GUI/real GitLab NOT RUN |
 | TASK-GL-004 | Implemented locally — focused tests PASS; real GitLab/GUI NOT RUN |
 | TASK-GL-005 | Implemented locally — focused tests PASS; real GitLab/GUI NOT RUN |
-| TASK-GL-006 | Implemented locally — current GUI suite NOT RUN: `pytest`/`PySide6` unavailable; real GitLab/LAN NOT RUN |
+| TASK-GL-006 | Implemented locally — current GUI suite NOT RUN: `PySide6`/`pytest-qt` unavailable; real GitLab/LAN NOT RUN |
 | TASK-GL-007 | Local packaging preflight PASS; Windows/LAN acceptance NOT RUN |
 
 ## Ключевые решения v1.1

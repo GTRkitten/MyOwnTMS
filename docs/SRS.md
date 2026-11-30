@@ -141,16 +141,19 @@ GitLab Issue. Передача в интернет запрещена; GitLab д
    `path_with_namespace`, web URL и активность.
 3. Добавление профиля требует успешной проверки доступа текущим токеном.
 4. Проект должен быть приватным; иной visibility блокирует настройку.
-5. Подготовка проекта сначала показывает недостающие labels и только после
+5. Списки проектов и связанных с ними багов показывают только локальные
+   профили, возвращённые GitLab для текущего PAT с `membership=true`. До
+   проверки текущего PAT GitLab-проекты не раскрываются в GUI.
+6. Подготовка проекта сначала показывает недостающие labels и только после
    подтверждения создаёт их.
-6. Используются Free/CE-совместимые обычные labels:
+7. Используются Free/CE-совместимые обычные labels:
    - `myowntms`;
    - `myowntms-status-{new|in-progress|verified|closed}`;
    - `myowntms-priority-{critical|high|medium|low}`;
    - `myowntms-severity-{critical|major|minor|trivial}`.
-7. Приложение обеспечивает ровно один label каждой управляемой группы и
+8. Приложение обеспечивает ровно один label каждой управляемой группы и
    сохраняет все неуправляемые labels.
-8. Непосредственно перед publish приложение повторно читает проект и полный
+9. Непосредственно перед publish приложение повторно читает проект и полный
    набор managed labels. Если хотя бы один label исчез, Issue write блокируется,
    локальный `labels_ready_at` сбрасывается, а оператор должен снова выполнить
    preview и подтверждённый bootstrap. Publish не создаёт labels неявно.
@@ -234,9 +237,13 @@ GitLab Issue. Передача в интернет запрещена; GitLab д
 1. Remote closed state переводит локальный баг в `Закрыт`.
 2. Несогласованные remote state и status label считаются конфликтом.
 3. Опубликованный баг нельзя hard-delete из главного окна.
-4. Удалённый или недоступный Issue получает состояние `remote_missing`; новый
-   Issue автоматически не создаётся.
-5. После появления GitLab binding баг нельзя вернуть в `Черновик`; ограничение
+4. `404` Issue повторно проверяется чтением project: отсутствие доступа к
+   project показывается как ошибка членства, а подтверждённо удалённый Issue
+   получает состояние `remote_missing`.
+5. Для `remote_missing` Sync может после отдельного подтверждения закрыть баг
+   локально. Новый Issue создаётся только после нового preview и отдельного
+   подтверждения переопубликации; автоматического re-publish нет.
+6. После появления GitLab binding баг нельзя вернуть в `Черновик`; ограничение
    действует и в GUI, и на service boundary.
 
 ### FR-9: GUI и состояния
@@ -258,8 +265,11 @@ GitLab Issue. Передача в интернет запрещена; GitLab д
    при множественном выборе. `Открыть в GitLab` дополнительно требует безопасный
    сохранённый Issue URL.
 7. Сетевые операции выполняются вне GUI thread; окно остаётся отзывчивым.
-8. Ошибка показывает безопасное описание, HTTP status и request ID при наличии,
-   но не token, request body, description или имена локальных каталогов.
+8. Ошибка показывает безопасное предметное описание и request ID при наличии,
+   но не token, request body, description или имена локальных каталогов. Для
+   `401` пользователь видит сообщение о неверном/недействительном PAT вместо
+   самостоятельного технического кода; для `404` project — сообщение об
+   отсутствии членства или доступа.
 
 ## Non-Functional Requirements
 
@@ -319,8 +329,10 @@ explicit sync service добавлены в `TASK-GL-005`.
 
 - `GitLabProject`: display/customer name, GitLab project ID/path/web URL,
   visibility, active flag, labels readiness timestamps.
-- `GitLabBinding`: bug ID, immutable `sync_uid`, project, Issue ID/IID/URL,
-  remote timestamp, base snapshot, sync state, last safe error metadata.
+- `GitLabBinding`: bug ID, publication-scoped `sync_uid`, project, Issue
+  ID/IID/URL, remote timestamp, base snapshot, sync state, last safe error
+  metadata. `sync_uid` меняется только при явно подтверждённой публикации нового
+  Issue взамен удалённого.
 - `GitLabAttachmentBinding`: local attachment, content hash, remote upload
   ID/URL/Markdown and upload timestamp.
 - `SchemaMigration`: applied migration identifier and timestamp.
@@ -354,6 +366,8 @@ explicit sync service добавлены в `TASK-GL-005`.
 - PAT истёк или не имеет прав к одному из проектов.
 - Project перемещён, переименован, архивирован или стал не Private.
 - Issue удалён вручную или стал недоступен текущему пользователю.
+- Пользователь сменил PAT и не состоит в одном из сохранённых локально
+  project profiles.
 - Create Issue завершился на сервере, но клиент не получил ответ.
 - Upload завершился частично.
 - Файл изменился после preview, но до upload.
@@ -381,7 +395,7 @@ explicit sync service добавлены в `TASK-GL-005`.
 | TASK-GL-003 | Project profiles и label bootstrap | Implemented locally; service/API tests PASS |
 | TASK-GL-004 | Resumable publish и image uploads | Implemented locally; focused tests PASS |
 | TASK-GL-005 | Pull/push и field-level conflicts | Implemented locally; focused tests PASS |
-| TASK-GL-006 | PySide6 UX интеграции | Implemented locally; текущий GUI suite NOT RUN — `pytest`/`PySide6` отсутствуют |
+| TASK-GL-006 | PySide6 UX интеграции | Implemented locally; текущий GUI suite NOT RUN — `PySide6`/`pytest-qt` отсутствуют |
 | TASK-GL-007 | Windows package и LAN acceptance | Local packaging preflight PASS; Windows/LAN NOT RUN |
 
 ## Testing and Acceptance Criteria
@@ -417,13 +431,12 @@ explicit sync service добавлены в `TASK-GL-005`.
 Runtime/user paths в index отсутствуют; denylist, redacted worktree/history
 secret scan, `compileall` и `git diff --check` — **PASS**.
 
-Неграфический изолированный suite — **102 passed**: migrations/models/test-env —
-**6**, project profiles/bootstrap — **14**, client/codec/publish — **55**,
-sync/lifecycle — **27**. Добавлены regressions для label drift перед publish,
-durable attachment removal с attachment conflict resolution и запрета возврата
-опубликованного бага в `Черновик`. В GUI-файле определено 11 focused tests,
+Неграфический изолированный suite 2026-11-30 — **118 passed**. Добавлены
+regressions для membership-only project inventory, понятных token/project
+ошибок, различимых повреждений managed block, локального закрытия удалённого
+Issue и явного re-publish с новым marker. В GUI-файле добавлены focused tests,
 включая post-publish Draft guard и selection-state regression, но текущий GUI
-suite — **NOT RUN**: в доступном interpreter отсутствуют `pytest` и `PySide6`.
+suite — **NOT RUN**: в доступных interpreter отсутствуют `PySide6`/`pytest-qt`.
 Исторический запуск Qt также останавливался без системной `libEGL.so.1`.
 
 Исторический Linux packaging preflight из `TASK-GL-007` остаётся PASS для

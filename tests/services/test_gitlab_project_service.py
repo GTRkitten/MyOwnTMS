@@ -9,7 +9,6 @@ from src.database.models import Base, GitLabProject
 from src.integrations.gitlab_client import (
     GitLabApiClient,
     GitLabClientConfig,
-    GitLabNotFoundError,
     GitLabPermissionError,
     SessionToken,
 )
@@ -19,6 +18,7 @@ from src.services.gitlab_project_service import (
     GitLabLabelPreviewError,
     GitLabProjectAlreadyConfiguredError,
     GitLabProjectArchivedError,
+    GitLabProjectMembershipError,
     GitLabProjectResponseError,
     GitLabProjectService,
     GitLabProjectVisibilityError,
@@ -118,15 +118,45 @@ def test_rejects_invalid_non_private_or_archived_project_metadata(
     assert session.query(GitLabProject).count() == 0
 
 
-def test_unavailable_project_is_a_controlled_client_error(session):
+def test_unavailable_project_reports_missing_membership_without_404(session):
     with _client(lambda request: httpx.Response(404, text="private details")) as client:
-        with pytest.raises(GitLabNotFoundError) as raised:
+        with pytest.raises(GitLabProjectMembershipError) as raised:
             GitLabProjectService(client).add_project(
                 session, display_name="Unavailable", gitlab_project_id=11
             )
 
     assert "private details" not in str(raised.value)
+    assert "не состоит в проекте" in str(raised.value)
+    assert "404" not in str(raised.value)
     assert session.query(GitLabProject).count() == 0
+
+
+def test_accessible_project_ids_include_only_current_user_memberships(session):
+    first = GitLabProject(
+        display_name="First",
+        gitlab_project_id=11,
+        path_with_namespace="customers/first",
+        web_url="https://gitlab.internal/customers/first",
+        visibility="private",
+    )
+    second = GitLabProject(
+        display_name="Second",
+        gitlab_project_id=12,
+        path_with_namespace="customers/second",
+        web_url="https://gitlab.internal/customers/second",
+        visibility="private",
+    )
+    session.add_all((first, second))
+    session.commit()
+
+    def handler(request):
+        assert request.url.params["membership"] == "true"
+        return httpx.Response(200, json=[{"id": 12}])
+
+    with _client(handler) as client:
+        accessible = GitLabProjectService(client).accessible_project_ids(session)
+
+    assert accessible == frozenset({second.id})
 
 
 def test_preview_has_no_mutation_and_confirmed_bootstrap_is_idempotent(session):

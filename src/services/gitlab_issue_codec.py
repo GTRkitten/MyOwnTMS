@@ -188,14 +188,16 @@ def parse_managed_document(description: str) -> ParsedManagedDocument:
 
     if not isinstance(description, str):
         raise ManagedBlockFormatError("Issue description must be text")
-    if description.count("<!-- MYOWNTMS:BEGIN") != 1:
+    begin_count = description.count("<!-- MYOWNTMS:BEGIN")
+    end_count = description.count("<!-- MYOWNTMS:END")
+    if begin_count == 0 and end_count == 0:
+        raise ManagedBlockMissingError("Managed block is missing")
+    if begin_count != 1:
         raise ManagedBlockFormatError("Managed block must occur exactly once")
-    if description.count("<!-- MYOWNTMS:END") != 1:
+    if end_count != 1:
         raise ManagedBlockFormatError("Managed block must occur exactly once")
     begin_matches = list(_BEGIN_RE.finditer(description))
     end_matches = list(_END_RE.finditer(description))
-    if not begin_matches and not end_matches:
-        raise ManagedBlockMissingError("Managed block is missing")
     if len(begin_matches) != 1 or len(end_matches) != 1:
         raise ManagedBlockFormatError("Managed block must occur exactly once")
     begin = begin_matches[0]

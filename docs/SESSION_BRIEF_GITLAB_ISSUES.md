@@ -310,7 +310,9 @@ internal CA, LAN, GUI conflict flow и Windows EXE — NOT RUN.
 6. Corrupt/missing/version-unknown block fail-closed для write.
 7. Status/label/state mapping соответствует SRS.
 8. Published bug hard-delete заблокирован; Close/Reopen синхронизируются.
-9. Missing Issue становится `remote_missing` без auto-republish.
+9. Missing Issue становится `remote_missing`: Sync допускает отдельное
+   подтверждение локального закрытия, а новый Issue — только новый preview и
+   явное подтверждение re-publish.
 10. Остаточная GET→PUT race документирована и после PUT выполняется контрольное
     чтение текущего remote state.
 
@@ -327,8 +329,9 @@ content, inconsistent labels/state, remote deletion и concurrent changes.
   write; внешний Markdown и unmanaged labels сохраняются;
 - missing/corrupt/version-unknown block, duplicate/unknown managed labels,
   identity mismatch и inconsistent status/state fail-closed;
-- remote `404` сохраняет `remote_missing` и не выполняет create/re-publish;
-  другие API failures сохраняют безопасный `error` metadata;
+- remote Issue `404` повторно проверяет доступ к project, сохраняет
+  `remote_missing` и не выполняет create/re-publish в том же действии; project
+  `404` показывает отсутствие членства/доступа без технического кода;
 - Close/Reopen проверены в обе стороны; hard-delete GitLab-bound bug блокируется
   в `BugReportService`, а обычное редактирование меняет sync state на
   `local_changed`;
@@ -347,12 +350,20 @@ concurrent remote edit требует explicit choice. GitLab-bound bug нель
 в `Черновик` на service boundary. Focused sync/lifecycle tests — **27 passed**;
 полный неграфический suite — **102 passed**.
 
+**Correction evidence 2026-11-30:** текущий PAT получает только сохранённые
+project profiles из `GET /projects?membership=true`; до проверки PAT проекты и
+связанные с ними баги не раскрываются в GUI. Удалённый Issue можно явно закрыть
+локально через Sync либо переопубликовать только после нового preview; новый
+Issue получает новый marker. Ошибки `401`, project `404` и три класса поломки
+managed block получили предметные сообщения. Неграфический изолированный suite
+— **118 passed**; GUI/real GitLab/Windows — **NOT RUN**.
+
 ## TASK-GL-006 — PySide6 UX
 
 **Dependencies:** `TASK-GL-003`, `TASK-GL-004`, `TASK-GL-005`.
 
-**Status:** Implemented locally. Текущий GUI suite NOT RUN: в доступном
-interpreter отсутствуют `pytest` и `PySide6`; исторический Qt run также был
+**Status:** Implemented locally. Текущий GUI suite NOT RUN: в доступных
+interpreter отсутствуют `PySide6`/`pytest-qt`; исторический Qt run также был
 заблокирован отсутствующей `libEGL.so.1`. Manual responsiveness, real
 GitLab/TLS/LAN и Windows EXE — NOT RUN.
 
@@ -403,7 +414,8 @@ focused GUI tests, но текущий запуск — **NOT RUN**: импор�
 dialog в main toolbar и показываются только на вкладке багов. Edit, Sync и Open
 in GitLab требуют ровно одну выбранную строку; Preview/Publish остался в
 редакторе. Добавлен focused selection-state regression. `compileall` — **PASS**;
-pytest-qt — **NOT RUN** в текущем interpreter: отсутствуют `pytest` и `PySide6`.
+pytest-qt — **NOT RUN** в текущих interpreter: отсутствуют
+`PySide6`/`pytest-qt`.
 
 ## TASK-GL-007 — package и LAN acceptance
 

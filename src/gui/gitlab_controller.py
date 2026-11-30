@@ -95,6 +95,7 @@ class GitLabSessionController(QObject):
         self._thread_pool = thread_pool or QThreadPool(self)
         self._session_token = SessionToken()
         self._config: GitLabClientConfig | None = None
+        self._accessible_project_ids: frozenset[int] | None = None
         self._active_workers: set[GitLabWorker] = set()
         self._workers_by_signal: dict[QObject, GitLabWorker] = {}
         self._shutting_down = False
@@ -114,6 +115,12 @@ class GitLabSessionController(QObject):
         return self._session_token.is_set
 
     @property
+    def accessible_project_ids(self) -> frozenset[int] | None:
+        """Project-profile IDs confirmed for the current origin and PAT."""
+
+        return self._accessible_project_ids
+
+    @property
     def is_busy(self) -> bool:
         return bool(self._active_workers)
 
@@ -128,12 +135,22 @@ class GitLabSessionController(QObject):
         self._config = new_config
         if old_identity is not None and old_identity != new_identity:
             self._session_token.clear()
+            self._accessible_project_ids = None
 
     def set_token(self, token: str) -> None:
         self._session_token.set(token)
+        self._accessible_project_ids = None
+
+    def set_accessible_project_ids(self, project_ids) -> None:
+        self._accessible_project_ids = frozenset(int(value) for value in project_ids)
+
+    def add_accessible_project_id(self, project_id: int) -> None:
+        current = self._accessible_project_ids or frozenset()
+        self._accessible_project_ids = current | {int(project_id)}
 
     def clear_token(self) -> None:
         self._session_token.clear()
+        self._accessible_project_ids = None
 
     def require_ready(self) -> None:
         if self._config is None:
@@ -196,6 +213,7 @@ class GitLabSessionController(QObject):
         self._thread_pool.clear()
         self._thread_pool.waitForDone()
         self._session_token.clear()
+        self._accessible_project_ids = None
 
         was_busy = self.is_busy
         self._active_workers.clear()
