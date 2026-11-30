@@ -21,6 +21,10 @@ from src.integrations.gitlab_client import (
     GitLabServerError,
     SessionToken,
 )
+from src.services.gitlab_issue_codec import (
+    managed_labels_for,
+    serialize_managed_block,
+)
 from src.services.gitlab_publish_service import (
     GitLabPublishResumableError,
     GitLabPublishService,
@@ -113,11 +117,13 @@ def _seed(session, tmp_path, *, attachments=0, status="Новый"):
     return bug, project
 
 
-def _issue_payload(description, labels, *, updated="2026-11-25T12:00:00Z"):
+def _issue_payload(
+    description, labels, *, updated="2026-11-25T12:00:00Z", route="issues"
+):
     return {
         "id": 501,
         "iid": 7,
-        "web_url": "https://gitlab.internal/customers/project-a/-/issues/7",
+        "web_url": f"https://gitlab.internal/customers/project-a/-/{route}/7",
         "title": "[BUG-251126-001] Checkout fails",
         "description": description,
         "labels": list(labels),
@@ -281,7 +287,10 @@ def test_publish_fails_closed_when_prepared_labels_were_removed(
     session.close()
 
 
-def test_uncertain_create_recovers_exact_marker_without_duplicate(database, tmp_path):
+@pytest.mark.parametrize("issue_route", ["issues", "work_items"])
+def test_uncertain_create_recovers_exact_marker_without_duplicate(
+    database, tmp_path, issue_route
+):
     session = database()
     bug, _ = _seed(session, tmp_path)
     issue = None
@@ -295,7 +304,9 @@ def test_uncertain_create_recovers_exact_marker_without_duplicate(database, tmp_
         if request.method == "POST" and request.url.path.endswith("/issues"):
             create_calls += 1
             body = json.loads(request.read())
-            issue = _issue_payload(body["description"], body["labels"].split(","))
+            issue = _issue_payload(
+                body["description"], body["labels"].split(","), route=issue_route
+            )
             raise httpx.ReadTimeout("response lost", request=request)
         if request.method == "GET" and request.url.path.endswith("/issues"):
             search_calls += 1
@@ -314,6 +325,54 @@ def test_uncertain_create_recovers_exact_marker_without_duplicate(database, tmp_
     assert create_calls == 1
     assert search_calls == 1
     assert bug.gitlab_binding.sync_state == "synced"
+    assert bug.gitlab_binding.issue_web_url.endswith(f"/-/{issue_route}/7")
+    session.close()
+
+
+def test_retry_after_work_item_url_rejection_reuses_existing_issue(
+    database, tmp_path
+):
+    session = database()
+    bug, project = _seed(session, tmp_path)
+    sync_uid = "00000000-0000-4000-8000-000000000004"
+    binding = GitLabBinding(
+        bug_report=bug,
+        project=project,
+        sync_uid=sync_uid,
+        sync_state="error",
+        last_error_type="PublishRemoteResponseError",
+    )
+    session.add(binding)
+    session.commit()
+    description = serialize_managed_block(
+        GitLabPublishService._managed_content(bug, sync_uid, ())
+    )
+    issue = _issue_payload(
+        description,
+        managed_labels_for(bug.status, bug.priority, bug.severity),
+        route="work_items",
+    )
+    requests = []
+
+    def handler(request):
+        requests.append((request.method, request.url.path))
+        if request.method == "GET" and request.url.path.endswith("/projects/11"):
+            return httpx.Response(200, json=_project_payload())
+        if request.method == "GET" and request.url.path.endswith("/issues"):
+            return httpx.Response(200, json=[issue])
+        if request.method == "GET" and request.url.path.endswith("/issues/7"):
+            return httpx.Response(200, json=issue)
+        raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+
+    with _client(handler) as client:
+        service = GitLabPublishService(client)
+        preview = service.preview(session, bug.id)
+        result = service.publish(session, bug.id, preview)
+
+    assert result.issue_iid == 7
+    assert binding.sync_state == "synced"
+    assert binding.issue_web_url.endswith("/-/work_items/7")
+    assert all(method == "GET" for method, _path in requests)
     session.close()
 
 

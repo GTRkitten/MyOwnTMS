@@ -84,7 +84,15 @@ def _base_json(snapshot):
     )
 
 
-def _remote_payload(snapshot, *, outside=True, labels=(), state=None, updated="2026-11-25T12:00:00Z"):
+def _remote_payload(
+    snapshot,
+    *,
+    outside=True,
+    labels=(),
+    state=None,
+    updated="2026-11-25T12:00:00Z",
+    route="issues",
+):
     block = serialize_managed_block(
         ManagedIssueContent(
             sync_uid=SYNC_UID,
@@ -101,7 +109,7 @@ def _remote_payload(snapshot, *, outside=True, labels=(), state=None, updated="2
     return {
         "id": 501,
         "iid": 7,
-        "web_url": "https://gitlab.internal/customers/project-a/-/issues/7",
+        "web_url": f"https://gitlab.internal/customers/project-a/-/{route}/7",
         "title": f"[BUG-251126-001] {snapshot.title}",
         "description": f"Team prefix\n\n{block}\n\nTeam suffix" if outside else block,
         "labels": [*labels, *managed_labels_for(snapshot.status, snapshot.priority, snapshot.severity)],
@@ -253,10 +261,24 @@ def test_remote_only_change_is_pulled_and_normalized_base_is_saved(database):
     session.close()
 
 
-def test_unchanged_issue_remains_synced_without_put(database):
+@pytest.mark.parametrize(
+    ("stored_route", "remote_route"),
+    [
+        ("issues", "issues"),
+        ("issues", "work_items"),
+        ("work_items", "issues"),
+    ],
+)
+def test_unchanged_issue_remains_synced_without_put(
+    database, stored_route, remote_route
+):
     session = database()
     bug, binding = _seed(session)
-    issue = _remote_payload(_snapshot())
+    binding.issue_web_url = (
+        f"https://gitlab.internal/customers/project-a/-/{stored_route}/7"
+    )
+    session.commit()
+    issue = _remote_payload(_snapshot(), route=remote_route)
     handler, calls = _stateful_handler(issue)
 
     with _client(handler) as client:
@@ -269,6 +291,7 @@ def test_unchanged_issue_remains_synced_without_put(database):
     assert result.pulled is False
     assert calls == ["GET", "GET"]
     assert binding.sync_state == "synced"
+    assert binding.issue_web_url.endswith(f"/-/{remote_route}/7")
     session.close()
 
 
