@@ -265,6 +265,7 @@ class GitLabSettingsDialog(QDialog):
             )
         else:
             QMessageBox.information(self, "GitLab labels", "Все managed labels уже существуют")
+            self._confirm_label_bootstrap(preview)
             return
         answer = QMessageBox.question(
             self,
@@ -274,6 +275,9 @@ class GitLabSettingsDialog(QDialog):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
+        self._confirm_label_bootstrap(preview)
+
+    def _confirm_label_bootstrap(self, preview) -> None:
         self._start(
             lambda session, client: GitLabProjectService(client).confirm_label_bootstrap(
                 session, preview.local_project_id, preview
