@@ -289,11 +289,14 @@ def test_publish_fails_closed_when_prepared_labels_were_removed(
 
 
 @pytest.mark.parametrize("issue_route", ["issues", "work_items"])
+@pytest.mark.parametrize("external_reference", ["REQ-42", None])
 def test_uncertain_create_recovers_exact_marker_without_duplicate(
-    database, tmp_path, issue_route
+    database, tmp_path, issue_route, external_reference
 ):
     session = database()
     bug, _ = _seed(session, tmp_path)
+    bug.external_reference = external_reference
+    session.commit()
     issue = None
     create_calls = 0
     search_calls = 0

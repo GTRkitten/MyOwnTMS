@@ -48,6 +48,23 @@ def test_managed_block_round_trip_and_outside_text_are_preserved():
     assert parse_managed_document(changed).content.actual_result == "Новая ошибка"
 
 
+@pytest.mark.parametrize(
+    ("source_channel", "external_reference"),
+    [(None, None), ("email", None), (None, "REQ-42")],
+)
+def test_managed_block_round_trip_allows_empty_source_metadata(
+    source_channel, external_reference
+):
+    content = _content(
+        source_channel=source_channel,
+        external_reference=external_reference,
+    )
+
+    parsed = parse_managed_document(serialize_managed_block(content))
+
+    assert parsed.content == content
+
+
 def test_parser_fails_closed_for_duplicates_unknown_version_and_uid_change():
     block = serialize_managed_block(_content())
     with pytest.raises(ManagedBlockFormatError):
