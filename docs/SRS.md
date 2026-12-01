@@ -424,7 +424,7 @@ LAN-only формулировки GitLab brief являются историче
 | TASK-GL-007 | Package и environment acceptance | Packaging preflight PASS; remote PARTIAL; Windows NOT RUN |
 | TASK-SEC-002 | Fail-closed revalidation GitLab project перед sync | Implemented locally; focused/broader non-GUI tests PASS; remote/GUI/CI/Windows NOT RUN |
 | TASK-SEC-003 | Literal-safe PDF export недоверенного текста | Implemented locally; focused/broader non-GUI tests PASS; GUI/CI/Windows NOT RUN |
-| TASK-SEC-004 | Воспроизводимые и проверяемые dependencies | Planned; см. KR-6 |
+| TASK-SEC-004 | Воспроизводимые и проверяемые dependencies | Implemented locally; clean Linux install/tests PASS; CI/Windows NOT RUN |
 | TASK-SEC-005 | Editor-artifact/history и CI secret gate | Planned; см. KR-7 |
 | TASK-SEC-006 | Privacy-safe logging экспорта | Planned; см. KR-8 |
 
@@ -547,15 +547,22 @@ exporter-ом разметка — доверенные `<br/>` для норм�
 tests — `4 passed`; full non-GUI suite — `140 passed`. GUI, CI и Windows EXE
 — **NOT RUN**.
 
-### KR-6: CI and packaging resolve mutable dependency versions
+### KR-6: Reproducible dependency graph — remediated locally
 
-Runtime/dev/build dependencies заданы преимущественно нижними границами;
-lock/constraints с проверкой целостности отсутствуют, а CI устанавливает
-актуальное на момент запуска разрешение. Это делает сборку невоспроизводимой и
-увеличивает supply-chain risk при нежелательном или скомпрометированном release.
-Условие устранения: согласованная cross-platform lock strategy, immutable
-versions/hashes и контролируемое обновление dependency graph. План:
-`TASK-SEC-004`.
+Прямой runtime/build и dev/test intent хранится только в `requirements*.in`.
+Pinned `uv==0.13.10` генерирует из него два universal Python 3.10+ snapshot с
+едиными runtime pins, platform/Python markers, точными transitive versions и
+SHA-256 всех разрешённых artifacts. CI устанавливает dev snapshot стандартным
+pip с `--require-hashes --only-binary=:all:`; source/Windows команды также
+используют hash enforcement, а Windows build запрещает source distributions.
+README фиксирует controlled update/review и rollback к предыдущим четырём
+manifest/lock files.
+
+На clean Linux Python 3.12.3 установка dev lock, `pip check` и non-GUI suite
+прошли (`140 passed`); wheel с заведомо неверным SHA-256 был отклонён до
+установки. Повторная генерация дала byte-identical `requirements.txt` и
+`requirements-dev.txt`. Реальный GitLab CI и clean Windows install/build —
+**NOT RUN**.
 
 ### KR-7: Reachable history contains an editor swap and secret gates are incomplete
 

@@ -32,8 +32,11 @@ MyOwnTMS — локальное некоммерческое desktop-прило�
 | GitLab client | httpx + REST API v4 |
 | Tests | pytest, pytest-qt, httpx.MockTransport |
 
-Версии в `requirements.txt` сейчас заданы нижними границами, lock/constraints
-отсутствуют.
+Прямой dependency intent хранится в `requirements.in` и
+`requirements-dev.in`. Сгенерированные universal `requirements.txt` и
+`requirements-dev.txt` фиксируют direct/transitive versions и SHA-256 для
+Python 3.10+ на Linux/Windows; CI устанавливает dev graph через pip с
+`--require-hashes --only-binary=:all:`.
 
 ## Архитектура
 
@@ -133,6 +136,19 @@ Windows EXE и migration/rollback в текущей сессии отдельн�
 - Focused PDF tests — `4 passed`; full non-GUI suite — `140 passed`.
   Реальные runtime data/attachments и сеть не использовались;
   GUI, CI и Windows EXE — **NOT RUN**.
+
+### TASK-SEC-004
+
+- `requirements*.in` являются единственным редактируемым dependency intent;
+  `requirements*.txt` — universal Python 3.10+ lock snapshots с exact
+  direct/transitive versions, environment markers и SHA-256.
+- Lock update воспроизводится pinned `uv==0.13.10`; обычная установка, CI и
+  packaging используют standard pip с `--require-hashes`, а CI/Windows build
+  также с `--only-binary=:all:`.
+- Clean Linux Python 3.12.3 install из dev lock, `pip check` и full non-GUI
+  suite — **PASS**, `140 passed`. Synthetic wrong-hash artifact отклонён pip;
+  повторная генерация сохранила byte-identical lock SHA-256.
+- GitLab CI и clean Windows install/build — **NOT RUN**.
 
 ### TASK-GL-001
 

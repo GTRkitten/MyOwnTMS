@@ -176,7 +176,8 @@ reference; PDF сохраняет ожидаемое визуальное сод
 strategy. Новый dependency-management tool требует отдельного согласования,
 если он добавляется в проект.
 
-**Status:** Planned; решение и implementation `NOT RUN`.
+**Status:** Implemented locally; clean Linux install/tests и integrity rejection
+`PASS`. GitLab CI и clean Windows install/build `NOT RUN`.
 
 **Outcome:** CI и release build получают один проверяемый dependency graph, а
 обновления выполняются отдельным reviewable изменением.
@@ -201,6 +202,37 @@ strategy. Новый dependency-management tool требует отдельно�
 
 Критерий приёмки: повторные clean installs разрешают одинаковые версии, а
 неожиданный package artifact/version отвергается до tests/build.
+
+**Evidence (2026-12-01, checkout
+`8d53c57150f0655a5cf033874460c9c8950111b2` до незакоммиченных изменений
+задачи):**
+
+- Выбрана pip-compatible universal lock strategy: `requirements.in` и
+  `requirements-dev.in` содержат только direct intent, а сгенерированные
+  `requirements.txt`/`requirements-dev.txt` фиксируют exact direct/transitive
+  versions, Python/platform markers и SHA-256. Runtime graph одинаков в обоих
+  snapshots; dev snapshot добавляет только test dependencies.
+- Lock generator — отдельно одобренный и pinned `uv==0.13.10`. Обычная
+  установка и CI не зависят от uv: pip запускается с `--require-hashes`; CI и
+  Windows build дополнительно используют `--only-binary=:all:`.
+- Clean Linux Python 3.12.3 install во временный venv:
+  `/tmp/myowntms-sec004-venv/bin/python -m pip install --require-hashes
+  --only-binary=:all: -r requirements-dev.txt` — **PASS**; `pip check` —
+  `No broken requirements found`.
+- Full non-GUI suite из этого clean venv:
+  `/tmp/myowntms-sec004-venv/bin/python -m pytest -q -p no:pytest-qt tests
+  --ignore=tests/gui` — `140 passed`.
+- Synthetic `altgraph==0.17.5` requirement с заведомо неверным SHA-256 был
+  загружен из PyPI и отклонён pip сообщением `THESE PACKAGES DO NOT MATCH THE
+  HASHES`; package не установлен.
+- Повторная генерация документированными командами сохранила byte-identical
+  SHA-256 snapshots: `requirements.txt` —
+  `ea8be13056813c19e3884a79e0b30c254f430c4f5445999b8cf93abd23298b61`,
+  `requirements-dev.txt` —
+  `7ff6da11b11b223f075a19d2aabf16b412a712bea4ccf94f04b70ddca66fdd4f`.
+- `git diff --check` — **PASS**. Runtime `data/`, реальные вложения и
+  существующий `dist/` не использовались. GitLab CI и clean Windows
+  install/build — **NOT RUN**.
 
 ## TASK-SEC-005 — editor artifacts, reachable history and CI secret gate
 
