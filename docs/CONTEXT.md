@@ -182,10 +182,11 @@ Windows EXE и migration/rollback в текущей сессии отдельн�
 - Artifact fields в viewer/editor GUI имеют единый plain-text contract:
   dynamic labels не auto-detect rich text, многострочные editors принимают и
   загружают только plain text.
-- Markdown export литерализует HTML/Markdown/backtick payloads. Изображения
+- Markdown export литерализует HTML/Markdown/backtick payloads, сохраняя `:` и
+  `-` в обычном тексте читаемыми символами. Изображения
   копируются в sibling assets directory и подключаются relative references;
   absolute source paths и customer filenames в отчёт не попадают.
-- Focused Markdown tests — `4 passed`; full non-GUI suite — `175 passed`.
+- Focused Markdown tests — `5 passed`; full non-GUI suite — `181 passed`.
   GUI regressions добавлены, но GUI runtime не стартовал без system
   `libEGL.so.1`; CI и Windows EXE также **NOT RUN**.
 

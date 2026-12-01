@@ -57,6 +57,17 @@ def test_literal_markdown_text_preserves_visible_plain_text():
     )
 
 
+def test_literal_markdown_text_keeps_colons_and_hyphens_readable():
+    encoded = _literal_markdown_text("URL: https://example.test — BUG-011226-001")
+
+    assert "URL:" in encoded
+    assert "https&#58;" not in encoded
+    assert "BUG-011226-001" in encoded
+    assert "&#45;" not in encoded
+    assert _literal_markdown_text("- list\n: definition").startswith("&#45; list")
+    assert "<br>&#58; definition" in _literal_markdown_text("- list\n: definition")
+
+
 def test_single_and_combined_exports_literalize_every_artifact_field(tmp_path):
     test_case_path = tmp_path / "test_case.md"
     bug_path = tmp_path / "bug.md"

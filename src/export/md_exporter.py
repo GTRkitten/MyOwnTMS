@@ -14,21 +14,34 @@ _IMAGE_SUFFIXES = {
     "image/png": ".png",
 }
 
+# Keeping these characters literal inside a line makes generated Markdown
+# readable even in viewers that do not decode numeric HTML entities. At the
+# start of a line they remain encoded because some Markdown dialects assign
+# structural meaning to them.
+_READABLE_INLINE_PUNCTUATION = frozenset({":", "-"})
+
 
 def _literal_markdown_text(value: Any) -> str:
     """Encode a plain-text field so Markdown renders it literally.
 
-    HTML entities are resolved after Markdown parsing, so encoding ASCII
-    punctuation prevents artifact text from becoming Markdown or raw HTML while
-    retaining the original visible characters. Newlines are normalized and
-    represented only by exporter-controlled ``<br>`` elements.
+    HTML entities are resolved after Markdown parsing, so encoding
+    Markdown-sensitive ASCII punctuation prevents artifact text from becoming
+    Markdown or raw HTML while retaining the original visible characters.
+    Colons and hyphens inside a line stay readable in the source. Newlines are
+    normalized and represented only by exporter-controlled ``<br>`` elements.
     """
 
     text = "" if value is None else str(value)
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     encoded = "".join(
-        f"&#{ord(character)};" if character in string.punctuation else character
-        for character in normalized
+        character
+        if character in _READABLE_INLINE_PUNCTUATION
+        and index > 0
+        and normalized[index - 1] != "\n"
+        else f"&#{ord(character)};"
+        if character in string.punctuation
+        else character
+        for index, character in enumerate(normalized)
     )
     return encoded.replace("\n", "<br>")
 

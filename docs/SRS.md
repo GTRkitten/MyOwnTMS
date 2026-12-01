@@ -617,10 +617,11 @@ contract: динамические labels используют `Qt.PlainText`, �
 не принимают rich text и загружаются через `setPlainText`. Markdown exporter
 пропускает каждое artifact-controlled значение через единую entity-based
 literal boundary; HTML tags, Markdown links и backtick fences остаются видимым
-текстом. PNG/JPEG копируются в sibling assets directory под generated именами,
+текстом, а `:` и `-` внутри строки сохраняются как обычные символы.
+PNG/JPEG копируются в sibling assets directory под generated именами,
 а отчёт содержит только relative percent-encoded references без source path и
-customer filename. Focused Markdown tests — `4 passed`; full non-GUI suite —
-`175 passed`. GUI regressions добавлены, но не запущены из-за отсутствующей
+customer filename. Focused Markdown tests — `5 passed`; full non-GUI suite —
+`181 passed`. GUI regressions добавлены, но не запущены из-за отсутствующей
 system `libEGL.so.1`; GUI runtime, CI и Windows EXE — **NOT RUN**.
 
 ### KR-10: Persisted attachment paths and browser-open URL identity
