@@ -77,10 +77,14 @@ class AttachmentService:
     @staticmethod
     def get_attachments_for_export(session: Session, artifact_id: str, artifact_type: str) -> List[dict]:
         """
-        Получает список вложений для экспорта с абсолютными путями.
+        Получает вложения с внутренними source paths для чтения экспортёрами.
+
+        ``file_path`` нужен экспортёрам только для чтения изображения (Markdown
+        копирует его рядом с отчётом). Абсолютный путь нельзя сериализовать в
+        переносимый документ.
         
         Returns:
-            Список словарей с информацией о вложениях, включая абсолютные пути к файлам
+            Список словарей с метаданными и source path вложения.
         """
         attachments = session.query(Attachment).filter(
             Attachment.artifact_id == artifact_id,
@@ -91,7 +95,7 @@ class AttachmentService:
         for att in attachments:
             result.append({
                 'id': att.id,
-                'file_path': str(att.get_absolute_path()),  # Абсолютный путь
+                'file_path': str(att.get_absolute_path()),
                 'file_name': att.file_name,
                 'file_type': att.file_type
             })
@@ -104,6 +108,16 @@ class AttachmentService:
         attachment = session.query(Attachment).filter(Attachment.id == attachment_id).first()
         if not attachment:
             return False
+
+        # Fail before changing the binding or DB row when a persisted path is
+        # outside the managed directory. Revalidate again immediately before
+        # unlinking to avoid trusting a path resolved earlier in the workflow.
+        file_path = attachment.get_absolute_path()
+        if file_path.exists():
+            try:
+                attachment.get_absolute_path().unlink()
+            except OSError:
+                pass  # Игнорируем ошибки удаления файла
 
         # Preserve an exact, durable removal intent before ON DELETE CASCADE
         # removes the upload binding. Sync can then remove only this Markdown
@@ -141,14 +155,6 @@ class AttachmentService:
                 separators=(",", ":"),
             )
             binding.sync_state = "local_changed"
-        
-        # Удаляем файл (используем абсолютный путь)
-        file_path = attachment.get_absolute_path()
-        if file_path.exists():
-            try:
-                file_path.unlink()
-            except Exception:
-                pass  # Игнорируем ошибки удаления файла
         
         # Удаляем запись из БД
         session.delete(attachment)

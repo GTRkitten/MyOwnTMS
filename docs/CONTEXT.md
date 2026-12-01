@@ -177,6 +177,31 @@ Windows EXE и migration/rollback в текущей сессии отдельн�
   Реальные data/attachments и сеть не использовались; packaged Windows behavior
   и CI — **NOT RUN**.
 
+### TASK-SEC-007
+
+- Artifact fields в viewer/editor GUI имеют единый plain-text contract:
+  dynamic labels не auto-detect rich text, многострочные editors принимают и
+  загружают только plain text.
+- Markdown export литерализует HTML/Markdown/backtick payloads, сохраняя `:` и
+  `-` в обычном тексте читаемыми символами. Изображения
+  копируются в sibling assets directory и подключаются relative references;
+  absolute source paths и customer filenames в отчёт не попадают.
+- Focused Markdown tests — `5 passed`; full non-GUI suite — `181 passed`.
+  GUI regressions добавлены, но GUI runtime не стартовал без system
+  `libEGL.so.1`; CI и Windows EXE также **NOT RUN**.
+
+### TASK-SEC-008
+
+- Сохранённый attachment path перед чтением, удалением или локальным открытием
+  resolve-ится и обязан оставаться внутри текущего `data/attachments`; absolute
+  legacy path внутри этого каталога поддерживается, absolute/traversal/symlink
+  escape за его пределы отклоняется без файлового или DB-действия.
+- `Открыть в GitLab` повторно проверяет непосредственно перед `openUrl` HTTPS,
+  настроенный origin, точный project path и IID сохранённого Issue/Work Item.
+- Focused path/publish/URL/sync tests — `75 passed`; full non-GUI suite —
+  `180 passed`. GUI regression добавлен, но QtWidgets не загрузился без
+  `libEGL.so.1`; remote GitLab, CI и Windows EXE — **NOT RUN**.
+
 ### TASK-GL-001
 
 - Добавлен изолированный pytest-контур с временным data directory; тестовый

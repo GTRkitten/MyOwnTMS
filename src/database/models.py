@@ -23,6 +23,10 @@ from src.config import (
 Base = declarative_base()
 
 
+class UnsafeAttachmentPathError(ValueError):
+    """A stored attachment path escapes the managed attachments directory."""
+
+
 class TestCase(Base):
     """Модель тест-кейса"""
     __tablename__ = 'test_cases'
@@ -143,41 +147,29 @@ class Attachment(Base):
     
     def get_absolute_path(self) -> Path:
         """
-        Возвращает абсолютный путь к файлу.
-        
-        Поддерживает несколько сценариев:
-        - Абсолютный путь + файл существует: используется как есть
-        - Абсолютный путь + файл не существует: пробуем найти в текущей data/attachments/
-        - Относительный путь: присоединяется к текущей data/attachments/
-        
-        Это обеспечивает обратную совместимость и полную поддержку переносимости EXE.
+        Возвращает проверенный абсолютный путь внутри каталога вложений.
+
+        Штатные относительные пути и legacy-абсолютные пути внутри текущего
+        ``data/attachments`` поддерживаются. Абсолютные пути за его пределами,
+        traversal и symlink escape отклоняются до файловой операции.
         """
-        from src.config import get_data_dir
-        
-        path = Path(self.file_path)
-        data_dir = get_data_dir()
-        attachments_dir = data_dir / "attachments"
-        
-        # Если путь абсолютный
-        if path.is_absolute():
-            # Проверяем, существует ли файл по абсолютному пути
-            if path.exists():
-                return path
-            
-            # Файл не существует по абсолютному пути (EXE перемещен)
-            # Пробуем найти в текущей data/attachments/ по имени файла
-            filename = path.name
-            fallback_path = attachments_dir / filename
-            
-            # Если файл найден в текущей папке - возвращаем его
-            if fallback_path.exists():
-                return fallback_path
-            
-            # Если файл не найден ни там, ни тут - возвращаем абсолютный путь для ошибки
-            return path
-        
-        # Если путь относительный - присоединяем к текущей data/attachments
-        return attachments_dir / self.file_path
+        attachments_dir = ATTACHMENTS_DIR.resolve()
+        stored_path = Path(self.file_path)
+        candidate = (
+            stored_path
+            if stored_path.is_absolute()
+            else attachments_dir / stored_path
+        )
+        try:
+            resolved_path = candidate.resolve(strict=False)
+            resolved_path.relative_to(attachments_dir)
+        except (OSError, RuntimeError, ValueError):
+            raise UnsafeAttachmentPathError(
+                "Attachment path is outside the managed directory"
+            ) from None
+        if resolved_path == attachments_dir:
+            raise UnsafeAttachmentPathError("Attachment path does not identify a file")
+        return resolved_path
     
     def set_relative_path(self, absolute_path: Path) -> None:
         """

@@ -3,7 +3,7 @@
 """
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
-    QLineEdit, QTextEdit, QComboBox, QPushButton,
+    QLineEdit, QComboBox, QPushButton,
     QLabel, QFileDialog, QListWidget, QMessageBox,
     QSplitter, QFrame
 )
@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt
 from src.services.artifact_service import TestCaseService, BugReportService
 from src.services.attachment_service import AttachmentService
 from src.services.link_service import LinkService
+from src.gui.widgets.plain_text import PlainTextEdit, PlainTextLabel
 
 
 class TestCaseDialog(QDialog):
@@ -40,7 +41,7 @@ class TestCaseDialog(QDialog):
         # Форма
         form_layout = QFormLayout()
         
-        self.id_label = QLabel()
+        self.id_label = PlainTextLabel()
         self.id_label.setProperty("dimmed", True)
         form_layout.addRow("ID:", self.id_label)
         
@@ -65,31 +66,31 @@ class TestCaseDialog(QDialog):
         
         # Поля ввода
         layout.addWidget(QLabel("Предусловия:"))
-        self.preconditions_input = QTextEdit()
+        self.preconditions_input = PlainTextEdit()
         self.preconditions_input.setPlaceholderText("Опишите предусловия для выполнения тест-кейса")
         self.preconditions_input.setMaximumHeight(50)
         layout.addWidget(self.preconditions_input)
         
         layout.addWidget(QLabel("Шаги*:"))
-        self.steps_input = QTextEdit()
+        self.steps_input = PlainTextEdit()
         self.steps_input.setPlaceholderText("Опишите шаги выполнения тест-кейса")
         self.steps_input.setMaximumHeight(75)
         layout.addWidget(self.steps_input)
         
         layout.addWidget(QLabel("Ожидаемый результат*:"))
-        self.expected_result_input = QTextEdit()
+        self.expected_result_input = PlainTextEdit()
         self.expected_result_input.setPlaceholderText("Опишите ожидаемый результат")
         self.expected_result_input.setMaximumHeight(75)
         layout.addWidget(self.expected_result_input)
         
         layout.addWidget(QLabel("Постусловия:"))
-        self.postconditions_input = QTextEdit()
+        self.postconditions_input = PlainTextEdit()
         self.postconditions_input.setPlaceholderText("Опишите постусловия")
         self.postconditions_input.setMaximumHeight(50)
         layout.addWidget(self.postconditions_input)
         
         layout.addWidget(QLabel("Окружение:"))
-        self.environment_input = QTextEdit()
+        self.environment_input = PlainTextEdit()
         self.environment_input.setPlaceholderText("Опишите окружение (ОС, браузер, версия и т.д.)")
         self.environment_input.setMaximumHeight(50)
         layout.addWidget(self.environment_input)
@@ -145,11 +146,11 @@ class TestCaseDialog(QDialog):
         self.title_input.setText(artifact.title)
         self.priority_combo.setCurrentText(artifact.priority)
         self.status_combo.setCurrentText(artifact.status)
-        self.preconditions_input.setText(artifact.preconditions or "")
-        self.steps_input.setText(artifact.steps)
-        self.expected_result_input.setText(artifact.expected_result)
-        self.postconditions_input.setText(artifact.postconditions or "")
-        self.environment_input.setText(artifact.environment or "")
+        self.preconditions_input.setPlainText(artifact.preconditions or "")
+        self.steps_input.setPlainText(artifact.steps)
+        self.expected_result_input.setPlainText(artifact.expected_result)
+        self.postconditions_input.setPlainText(artifact.postconditions or "")
+        self.environment_input.setPlainText(artifact.environment or "")
         
         # Загружаем связанные баг-репорты
         self.load_links()

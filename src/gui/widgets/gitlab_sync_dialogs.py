@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from src.gui.widgets.plain_text import PlainTextLabel
+
 
 FIELD_LABELS = {
     "title": "Заголовок",
@@ -50,7 +52,7 @@ class PublishPreviewDialog(QDialog):
         self.setMinimumSize(900, 680)
         layout = QVBoxLayout(self)
         layout.addWidget(
-            QLabel(
+            PlainTextLabel(
                 f"Проект: {preview.project_display_name} "
                 f"({preview.project_path_with_namespace})\n"
                 f"Issue: {preview.issue_title}\n"
@@ -106,7 +108,7 @@ class SyncPreviewDialog(QDialog):
         self.setMinimumSize(1050, 650)
         layout = QVBoxLayout(self)
         layout.addWidget(
-            QLabel(
+            PlainTextLabel(
                 f"Действие: {preview.action}; Issue !{preview.issue_iid}. "
                 "Запись выполняется только после подтверждения."
                 + (

@@ -36,6 +36,7 @@ from src.gui.widgets.gitlab_sync_dialogs import (
     SyncPreviewDialog,
 )
 from src.services.gitlab_sync_service import GitLabSyncService, SyncRemoteMissingError
+from src.services.gitlab_issue_url import is_safe_issue_web_url
 
 
 class MainWindow(QMainWindow):
@@ -1030,13 +1031,25 @@ class MainWindow(QMainWindow):
                 "Выберите ровно один опубликованный баг-репорт",
             )
             return
-        url_value = (
-            bug.gitlab_binding.issue_web_url
-            if bug.gitlab_binding is not None
-            else None
-        )
+        binding = bug.gitlab_binding
+        project = binding.project if binding is not None else None
+        url_value = binding.issue_web_url if binding is not None else None
+        expected_origin = getattr(self.gitlab_controller, "origin", "")
         url = QUrl(url_value or "")
-        if not url.isValid() or url.scheme().lower() != "https" or not url.host():
+        if (
+            binding is None
+            or project is None
+            or not isinstance(url_value, str)
+            or not url.isValid()
+            or url.scheme().lower() != "https"
+            or not url.host()
+            or not is_safe_issue_web_url(
+                url_value,
+                project_web_url=project.web_url,
+                issue_iid=binding.issue_iid,
+                expected_origin=expected_origin,
+            )
+        ):
             QMessageBox.warning(self, "GitLab", "Безопасный URL Issue недоступен")
             return
         QDesktopServices.openUrl(url)
@@ -1146,7 +1159,7 @@ class MainWindow(QMainWindow):
             if artifact:
                 artifact_dict = artifact.to_dict()
                 
-                # Добавляем вложения для баг-репортов с абсолютными путями для экспорта
+                # Source paths используются экспортёрами только для чтения файлов.
                 if self.current_tab == 'bug_reports':
                     attachments = AttachmentService.get_attachments_for_export(
                         self.session,

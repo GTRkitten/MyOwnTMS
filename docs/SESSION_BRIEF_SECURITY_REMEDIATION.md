@@ -6,15 +6,25 @@
 
 ## Цель
 
-Устранить пять подтверждённых замечаний первичного read-only security review
-MyOwnTMS, не нарушив explicit GitLab workflow, offline/local режим, сохранность
-SQLite-данных, переносимость Windows EXE и пользовательский контроль над
-commit/push/remote history.
+Устранить пять подтверждённых замечаний первичного read-only security review и
+последующие замечания о rich-text/Markdown и persisted path/URL границах
+MyOwnTMS, не нарушив
+explicit GitLab workflow, offline/local режим, сохранность SQLite-данных,
+переносимость Windows EXE и пользовательский контроль над commit/push/remote
+history.
 
 Baseline review: ветка `feature`, commit
 `0eaa60b7f338a8fdd7e3ccbbd59d49a0c679f273`, 2026-11-30. Найдено:
 0 critical, 0 high, 3 medium, 2 low. Кодовые исправления и runtime checks в том
 review не выполнялись.
+
+Follow-up review 2026-12-01 добавил F-006: artifact text передавался в
+rich-text widgets и Markdown без единой literal boundary, а Markdown-ссылки на
+вложения раскрывали абсолютный путь source machine.
+
+Follow-up finding F-007: сохранённый attachment path мог выйти за каталог
+вложений при удалении/чтении, а GUI перед открытием сохранённого URL не
+проверял точную GitLab Issue identity.
 
 ## Scope
 
@@ -23,6 +33,9 @@ review не выполнялись.
 - воспроизводимое dependency resolution для CI и packaging;
 - предотвращение editor artifacts и обязательный repository secret gate;
 - privacy-safe logging PDF/DOCX export.
+- plain-text GUI contract и literal-safe переносимый Markdown export.
+- containment сохранённых attachment paths и точная Issue URL identity перед
+  локальным файловым или browser-open действием.
 
 ## Out of Scope
 
@@ -60,6 +73,10 @@ review не выполнялись.
 4. `TASK-SEC-005` — усилить repository/history preventive gates.
 5. `TASK-SEC-006` — убрать чувствительные пути из export logging; выполнять после
    `TASK-SEC-003`, поскольку затрагиваются те же exporters.
+6. `TASK-SEC-007` — зафиксировать plain-text GUI contract и переносимый
+   literal-safe Markdown export.
+7. `TASK-SEC-008` — повторно проверять persisted attachment paths и Issue URL
+   непосредственно перед локальным действием.
 
 ## TASK-SEC-002 — fail-closed GitLab project revalidation before sync
 
@@ -370,13 +387,123 @@ records; затем non-GUI suite. Никакие реальные attachment pa
   data/attachments и сеть не использовались. Packaged Windows behavior и
   CI — **NOT RUN**.
 
+## TASK-SEC-007 — plain-text GUI and portable Markdown export
+
+**Finding:** KR-9 / F-006, MEDIUM.
+
+**Dependencies:** Нет; контракт GitLab managed block и PDF/DOCX exporters не
+изменять.
+
+**Status:** Implemented locally; focused Markdown и broader non-GUI tests
+`PASS`. GUI runtime, CI и Windows EXE `NOT RUN`.
+
+**Outcome:** Локальный и полученный из GitLab artifact text остаётся plain text
+при просмотре, редактировании и Markdown export; переносимый Markdown не
+раскрывает absolute source paths.
+
+**DoD:**
+
+1. Все artifact fields имеют единый plain-text contract; rich-text auto-detect
+   в viewer/editor widgets отключён.
+2. Загрузка в многострочные editors использует plain-text API, а сохранение
+   продолжает читать `toPlainText()` без HTML/Markdown преобразований.
+3. Все artifact-controlled values проходят единую Markdown literal boundary;
+   HTML tags, Markdown links и backtick fences не становятся разметкой.
+4. Markdown images копируются рядом с отчётом под exporter-generated именами и
+   получают только relative URL; source path и customer filename не
+   сериализуются. Ошибка чтения также не раскрывает путь.
+5. Synthetic regressions покрывают test case/bug, single/combined Markdown,
+   edit/view round trip, HTML/link/fence payloads, существующее и отсутствующее
+   вложение.
+
+**Validate with:** focused Markdown/GUI tests на synthetic artifacts и файлах во
+временной директории, затем non-GUI suite. Runtime `data/`, реальные вложения и
+сеть не использовать.
+
+Критерий приёмки: значения отображаются буквально и остаются byte-equivalent
+после edit/view cycle; Markdown source не содержит fixture absolute path, а
+скопированное изображение доступно по relative reference.
+
+**Evidence (2026-12-01, checkout
+`30881b94e6401c76b75b4896529f5f99f1a23e74` до незакоммиченных изменений
+задачи):**
+
+- `PlainTextLabel` фиксирует `Qt.PlainText`, а `PlainTextEdit` отключает rich
+  text и направляет загрузку в `setPlainText`; три artifact dialogs используют
+  эти widgets для всех динамических labels и многострочных полей.
+- Markdown exporter entity-encodes artifact punctuation до template insertion,
+  нормализует переносы и добавляет только доверенный `<br>`. Fenced blocks для
+  artifact steps удалены, поэтому user backticks не могут закрыть container.
+- PNG/JPEG копируются в `<report>_attachments/attachment_NNN.ext`; Markdown
+  содержит percent-encoded relative reference. Source path/customer filename
+  отсутствуют и в success, и в missing-file output.
+- Focused Markdown tests: `/tmp/myowntms-sec004-venv/bin/python -m pytest -q -p
+  no:pytest-qt tests/export/test_md_exporter.py` — `4 passed`.
+- Full non-GUI suite: `/tmp/myowntms-sec004-venv/bin/python -m pytest -q -p
+  no:pytest-qt tests --ignore=tests/gui` — `175 passed`.
+- GUI regressions добавлены, но pytest-qt не дошёл до collection: установленный
+  PySide6 не загрузился без system `libEGL.so.1`. GUI runtime, CI и Windows EXE
+  — **NOT RUN**. Реальные runtime data/attachments и сеть не использовались.
+
+## TASK-SEC-008 — persisted attachment path and Issue URL action guards
+
+**Finding:** KR-10 / F-007, MEDIUM.
+
+**Dependencies:** Использовать существующий `is_safe_issue_web_url`; не
+ослаблять HTTPS, exact project/IID identity и attachment upload validation.
+
+**Status:** Implemented locally; focused и broader non-GUI tests `PASS`.
+GUI runtime, remote GitLab, CI и Windows EXE `NOT RUN`.
+
+**Outcome:** Значения path/URL из SQLite повторно считаются недоверенными перед
+локальным файловым или browser-open действием; безопасные legacy-вложения и
+точный URL связанного Issue/Work Item продолжают работать.
+
+**DoD:**
+
+1. Relative и legacy-absolute attachment paths принимаются только после
+   `resolve` и containment внутри текущего `data/attachments`.
+2. Absolute/traversal/symlink paths за пределами каталога отклоняются до
+   чтения, удаления, локального открытия и изменения DB/binding state.
+3. GitLab upload повторно читает attachment только через проверенную границу.
+4. `Открыть в GitLab` перед `QDesktopServices.openUrl` проверяет HTTPS,
+   configured origin, project path, Issue/Work Item route и связанный IID.
+5. Synthetic regressions покрывают unsafe absolute/traversal paths, безопасные
+   relative/legacy paths, сохранность внешнего файла/DB row, другой origin и
+   штатный exact Work Item URL.
+
+**Validate with:** focused model/service/publish/sync/URL tests, GUI regression
+без внешнего браузера, затем non-GUI suite. Runtime `data/`, реальные вложения
+и сеть не использовать.
+
+**Evidence (2026-12-01, checkout
+`30881b94e6401c76b75b4896529f5f99f1a23e74` до незакоммиченных изменений
+задачи):**
+
+- `Attachment.get_absolute_path()` resolve-ит stored path и проверяет
+  containment; deletion выполняет preflight до mutation и повторную проверку
+  непосредственно перед `unlink`, GitLab publisher — перед `open("rb")`.
+- Main window использует существующий exact Issue/Work Item validator перед
+  `openUrl`; другой origin отклоняется, exact project/IID URL сохраняется.
+- Focused tests: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
+  /home/agent/tvorenie/.venv/bin/python -m pytest -q
+  tests/services/test_attachment_service.py tests/services/test_gitlab_issue_url.py
+  tests/services/test_gitlab_publish_service.py
+  tests/services/test_gitlab_sync_service.py` — `75 passed`.
+- Full non-GUI suite: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
+  /tmp/myowntms-sec004-venv/bin/python -m pytest -q tests
+  --ignore=tests/gui` — `180 passed`.
+- GUI regression добавлен, но `PySide6.QtWidgets` не импортируется без system
+  `libEGL.so.1`; GUI runtime, remote GitLab, CI и Windows EXE — **NOT RUN**.
+  Реальные runtime data/attachments и сеть не использовались.
+
 ## Общий Definition of Done
 
 Brief закрыт только когда:
 
-1. `TASK-SEC-002`–`TASK-SEC-006` имеют status и evidence, соответствующие реально
+1. `TASK-SEC-002`–`TASK-SEC-008` имеют status и evidence, соответствующие реально
    выполненным проверкам.
-2. Все пять `KR-*` либо закрыты acceptance evidence, либо содержат точный
+2. Все семь `KR-*` либо закрыты acceptance evidence, либо содержат точный
    residual risk и `NOT RUN` gates.
 3. Focused regressions и согласованный broader suite прошли на одном указанном
    snapshot; CI/Windows/remote evidence не смешаны с local source checks.

@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from src.config import ATTACHMENTS_DIR
 from src.database.models import (
     Attachment,
     Base,
@@ -101,8 +102,10 @@ def _seed(session, tmp_path, *, attachments=0, status="Новый"):
     )
     session.add(bug)
     session.flush()
+    attachment_dir = ATTACHMENTS_DIR / tmp_path.name
+    attachment_dir.mkdir(parents=True, exist_ok=True)
     for index in range(attachments):
-        path = tmp_path / f"source-{index}.png"
+        path = attachment_dir / f"source-{index}.png"
         path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"same-image")
         bug.attachments.append(
             Attachment(
@@ -150,7 +153,7 @@ def test_preview_is_read_only_lists_all_files_and_validates_publish_fields(
 ):
     session = database()
     bug, _ = _seed(session, tmp_path, attachments=1)
-    text_path = tmp_path / "notes.txt"
+    text_path = ATTACHMENTS_DIR / tmp_path.name / "notes.txt"
     text_path.write_text("not transmitted", encoding="utf-8")
     bug.attachments.append(
         Attachment(
@@ -181,6 +184,35 @@ def test_preview_is_read_only_lists_all_files_and_validates_publish_fields(
     with _client(lambda request: httpx.Response(500)) as client:
         with pytest.raises(PublishValidationError, match="Draft"):
             GitLabPublishService(client).preview(session, bug.id)
+    session.close()
+
+
+def test_preview_rejects_attachment_path_outside_managed_directory(
+    database, tmp_path
+):
+    session = database()
+    bug, _ = _seed(session, tmp_path)
+    outside_path = tmp_path / "outside.png"
+    outside_path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"outside")
+    bug.attachments.append(
+        Attachment(
+            artifact_id=bug.id,
+            artifact_type="bug_report",
+            file_path=str(outside_path),
+            file_name="outside.png",
+            file_type="image/png",
+            bug_report_id=bug.id,
+        )
+    )
+    session.commit()
+    requests = []
+
+    with _client(lambda request: requests.append(request)) as client:
+        with pytest.raises(PublishValidationError, match="path is unsafe"):
+            GitLabPublishService(client).preview(session, bug.id)
+
+    assert requests == []
+    assert outside_path.exists()
     session.close()
 
 

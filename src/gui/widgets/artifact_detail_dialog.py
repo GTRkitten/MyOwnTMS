@@ -3,15 +3,17 @@
 """
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel,
-    QTextEdit, QPushButton, QTabWidget, QWidget,
+    QPushButton, QTabWidget, QWidget,
     QMessageBox, QListWidget, QFrame, QFileDialog
 )
-from PySide6.QtCore import Qt
-from pathlib import Path
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 
+from src.database.models import UnsafeAttachmentPathError
 from src.services.artifact_service import TestCaseService, BugReportService
 from src.services.link_service import LinkService
 from src.services.attachment_service import AttachmentService
+from src.gui.widgets.plain_text import PlainTextEdit, PlainTextLabel
 
 
 class ArtifactDetailDialog(QDialog):
@@ -35,7 +37,7 @@ class ArtifactDetailDialog(QDialog):
         
         # Заголовок с ID
         header_layout = QHBoxLayout()
-        self.id_label = QLabel()
+        self.id_label = PlainTextLabel()
         self.id_label.setProperty("heading", True)
         header_layout.addWidget(self.id_label)
         header_layout.addStretch()
@@ -49,11 +51,11 @@ class ArtifactDetailDialog(QDialog):
         details_layout = QVBoxLayout(details_tab)
         
         # Основные поля (только для чтения)
-        self.title_label = QLabel()
+        self.title_label = PlainTextLabel()
         self.title_label.setProperty("subheading", True)
         details_layout.addWidget(self.title_label)
         
-        self.metadata_label = QLabel()
+        self.metadata_label = PlainTextLabel()
         self.metadata_label.setProperty("dimmed", True)
         details_layout.addWidget(self.metadata_label)
         
@@ -102,54 +104,54 @@ class ArtifactDetailDialog(QDialog):
     
     def create_test_case_view(self, layout):
         """Создает представление тест-кейса"""
-        self.preconditions_label = QLabel()
+        self.preconditions_label = PlainTextLabel()
         self.preconditions_label.setWordWrap(True)
         layout.addWidget(QLabel("Предусловия:"))
         layout.addWidget(self.preconditions_label)
         
-        self.steps_label = QTextEdit()
+        self.steps_label = PlainTextEdit()
         self.steps_label.setReadOnly(True)
         layout.addWidget(QLabel("Шаги:"))
         layout.addWidget(self.steps_label)
         
-        self.expected_result_label = QLabel()
+        self.expected_result_label = PlainTextLabel()
         self.expected_result_label.setWordWrap(True)
         layout.addWidget(QLabel("Ожидаемый результат:"))
         layout.addWidget(self.expected_result_label)
         
-        self.postconditions_label = QLabel()
+        self.postconditions_label = PlainTextLabel()
         self.postconditions_label.setWordWrap(True)
         layout.addWidget(QLabel("Постусловия:"))
         layout.addWidget(self.postconditions_label)
         
-        self.environment_label = QLabel()
+        self.environment_label = PlainTextLabel()
         self.environment_label.setWordWrap(True)
         layout.addWidget(QLabel("Окружение:"))
         layout.addWidget(self.environment_label)
     
     def create_bug_report_view(self, layout):
         """Создает представление баг-репорта"""
-        self.description_label = QLabel()
+        self.description_label = PlainTextLabel()
         self.description_label.setWordWrap(True)
         layout.addWidget(QLabel("Описание:"))
         layout.addWidget(self.description_label)
         
-        self.reproduction_steps_label = QTextEdit()
+        self.reproduction_steps_label = PlainTextEdit()
         self.reproduction_steps_label.setReadOnly(True)
         layout.addWidget(QLabel("Шаги воспроизведения:"))
         layout.addWidget(self.reproduction_steps_label)
         
-        self.expected_result_label = QLabel()
+        self.expected_result_label = PlainTextLabel()
         self.expected_result_label.setWordWrap(True)
         layout.addWidget(QLabel("Ожидаемый результат:"))
         layout.addWidget(self.expected_result_label)
         
-        self.actual_result_label = QLabel()
+        self.actual_result_label = PlainTextLabel()
         self.actual_result_label.setWordWrap(True)
         layout.addWidget(QLabel("Фактический результат:"))
         layout.addWidget(self.actual_result_label)
         
-        self.environment_label = QLabel()
+        self.environment_label = PlainTextLabel()
         self.environment_label.setWordWrap(True)
         layout.addWidget(QLabel("Окружение:"))
         layout.addWidget(self.environment_label)
@@ -171,7 +173,7 @@ class ArtifactDetailDialog(QDialog):
                 self.metadata_label.setText(metadata)
                 
                 self.preconditions_label.setText(artifact.preconditions or "Не указано")
-                self.steps_label.setText(artifact.steps)
+                self.steps_label.setPlainText(artifact.steps)
                 self.expected_result_label.setText(artifact.expected_result)
                 self.postconditions_label.setText(artifact.postconditions or "Не указано")
                 self.environment_label.setText(artifact.environment or "Не указано")
@@ -193,7 +195,7 @@ class ArtifactDetailDialog(QDialog):
                 self.metadata_label.setText(metadata)
                 
                 self.description_label.setText(artifact.description or "Не указано")
-                self.reproduction_steps_label.setText(artifact.reproduction_steps)
+                self.reproduction_steps_label.setPlainText(artifact.reproduction_steps)
                 self.expected_result_label.setText(artifact.expected_result)
                 self.actual_result_label.setText(artifact.actual_result)
                 self.environment_label.setText(artifact.environment or "Не указано")
@@ -238,17 +240,24 @@ class ArtifactDetailDialog(QDialog):
         
         if row < len(attachments):
             att = attachments[row]
-            file_path = Path(att.file_path)
-            
-            if file_path.exists():
-                import os
-                os.startfile(str(file_path))
-            else:
+            try:
+                file_path = att.get_absolute_path()
+                if not file_path.is_file():
+                    raise FileNotFoundError
+                # Revalidate the persisted path immediately before handing it
+                # to the desktop file opener.
+                safe_path = att.get_absolute_path()
+            except UnsafeAttachmentPathError:
                 QMessageBox.warning(
                     self,
                     "Ошибка",
-                    f"Файл не найден: {att.file_path}"
+                    "Небезопасный путь вложения"
                 )
+                return
+            except OSError:
+                QMessageBox.warning(self, "Ошибка", "Файл вложения не найден")
+                return
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(safe_path)))
     
     def load_links(self):
         """Загружает связи артефакта"""
