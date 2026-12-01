@@ -17,6 +17,7 @@ from src.gui.main_window import MainWindow
 from src.gui.widgets.bug_report_dialog import BugReportDialog
 from src.gui.widgets.gitlab_settings_dialog import GitLabSettingsDialog
 from src.gui.widgets.gitlab_sync_dialogs import ConflictResolutionDialog
+from src.services.gitlab_sync_service import SyncRemoteMissingError
 
 
 @pytest.fixture
@@ -182,7 +183,9 @@ def test_publish_requires_preview_and_disables_duplicate_start(
     assert not dialog._network_busy
 
 
-def test_first_publish_disables_draft_without_reopening_dialog(qtbot, session):
+def test_first_publish_uses_local_bug_id_and_disables_draft(
+    qtbot, session, monkeypatch
+):
     project = _project(session)
     bug = _bug(session, project)
     dialog = BugReportDialog(
@@ -205,9 +208,17 @@ def test_first_publish_disables_draft_without_reopening_dialog(qtbot, session):
     )
     session.commit()
 
+    messages = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        lambda *args, **kwargs: messages.append(args[2]),
+    )
+
     dialog._publish_finished(SimpleNamespace(issue_iid=42))
 
     assert not dialog.status_combo.model().item(draft_index).isEnabled()
+    assert messages[-1] == f"{bug.id} опубликован"
 
 
 def test_sync_conflict_requires_per_field_resolution(qtbot, session, monkeypatch):
@@ -264,6 +275,52 @@ def test_sync_conflict_requires_per_field_resolution(qtbot, session, monkeypatch
     window.sync_selected_bug_report()
 
     assert captured == {"title": "remote"}
+    assert controller.calls == 2
+
+
+def test_missing_remote_issue_can_be_closed_from_sync(qtbot, session, monkeypatch):
+    project = _project(session)
+    bug = _bug(session, project)
+    session.add(
+        GitLabBinding(
+            bug_report=bug,
+            project=project,
+            sync_uid="00000000-0000-4000-8000-000000000098",
+            issue_id=100,
+            issue_iid=7,
+            issue_web_url="https://gitlab.internal/customer/app/-/issues/7",
+            sync_state="synced",
+        )
+    )
+    session.commit()
+    controller = _ImmediateController(session)
+
+    class FakeSyncService:
+        def __init__(self, client):
+            pass
+
+        def preview(self, worker_session, bug_report_id):
+            raise SyncRemoteMissingError("Issue удалён; можно переопубликовать")
+
+        def close_missing_remote(self, worker_session, bug_report_id):
+            bug.status = "Закрыт"
+            session.commit()
+            return SimpleNamespace(bug_report_id=bug_report_id)
+
+    monkeypatch.setattr("src.gui.main_window.GitLabSyncService", FakeSyncService)
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+    window = MainWindow(session=session, gitlab_controller=controller)
+    qtbot.addWidget(window)
+    window.tabs.setCurrentIndex(1)
+    window.bug_reports_table.selectRow(0)
+
+    window.sync_selected_bug_report()
+
+    assert bug.status == "Закрыт"
     assert controller.calls == 2
 
 
@@ -330,6 +387,39 @@ def test_main_toolbar_actions_follow_tab_and_selection_count(qtbot, session):
     assert not window.open_gitlab_btn.isEnabled()
 
 
+def test_bound_local_bug_remains_visible_before_membership_refresh(qtbot, session):
+    project = _project(session)
+    bug = _bug(session, project)
+    session.add(
+        GitLabBinding(
+            bug_report=bug,
+            project=project,
+            sync_uid="00000000-0000-4000-8000-000000000101",
+            issue_id=101,
+            issue_iid=9,
+            issue_web_url="https://gitlab.internal/customer/app/-/issues/9",
+            sync_state="synced",
+        )
+    )
+    session.commit()
+    controller = GitLabSessionController(session_factory=lambda: session)
+    window = MainWindow(session=session, gitlab_controller=controller)
+    qtbot.addWidget(window)
+    window.tabs.setCurrentIndex(1)
+
+    assert window.bug_reports_table.rowCount() == 1
+    assert window.bug_reports_table.item(0, 0).text() == bug.id
+    assert window.bug_reports_table.item(0, 5).text() == (
+        "Недоступен текущему пользователю"
+    )
+
+    window.bug_reports_table.selectRow(0)
+    assert window.edit_btn.isEnabled()
+    assert not window.sync_btn.isEnabled()
+    assert not window.open_gitlab_btn.isEnabled()
+    controller.shutdown()
+
+
 def test_conflict_dialog_requires_choice_for_every_field(qtbot):
     preview = SimpleNamespace(
         conflicts=(
@@ -393,6 +483,38 @@ def test_main_window_blocks_delete_for_published_bug(qtbot, session, monkeypatch
     assert warnings and "нельзя удалить" in warnings[-1]
 
 
+def test_main_window_deletes_closed_remote_missing_bug(qtbot, session, monkeypatch):
+    project = _project(session)
+    bug = _bug(session, project, status="Закрыт")
+    bug_id = bug.id
+    session.add(
+        GitLabBinding(
+            bug_report=bug,
+            project=project,
+            sync_uid="00000000-0000-4000-8000-000000000101",
+            issue_id=101,
+            issue_iid=9,
+            issue_web_url="https://gitlab.internal/customer/app/-/issues/9",
+            sync_state="remote_missing",
+        )
+    )
+    session.commit()
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+    window = MainWindow(session=session, gitlab_controller=_ImmediateController(session))
+    qtbot.addWidget(window)
+    window.tabs.setCurrentIndex(1)
+    window.bug_reports_table.selectRow(0)
+
+    window.delete_artifact()
+
+    assert session.get(BugReport, bug_id) is None
+    assert window.bug_reports_table.rowCount() == 0
+
+
 def test_settings_keep_origin_ca_and_token_in_runtime_only(qtbot, session):
     controller = GitLabSessionController(session_factory=lambda: session)
     dialog = GitLabSettingsDialog(session, controller)
@@ -406,6 +528,54 @@ def test_settings_keep_origin_ca_and_token_in_runtime_only(qtbot, session):
     assert controller.token_is_set
     assert dialog.token_input.text() == ""
     assert "token" not in GitLabProject.__table__.columns
+    controller.shutdown()
+
+
+def test_project_lists_hide_profiles_until_current_pat_membership_is_known(
+    qtbot, session
+):
+    first = _project(session)
+    second = GitLabProject(
+        display_name="Hidden customer",
+        gitlab_project_id=18,
+        path_with_namespace="hidden/app",
+        web_url="https://gitlab.internal/hidden/app",
+        visibility="private",
+    )
+    session.add(second)
+    session.commit()
+    controller = GitLabSessionController(session_factory=lambda: session)
+    dialog = GitLabSettingsDialog(session, controller)
+    qtbot.addWidget(dialog)
+
+    assert dialog.projects_table.rowCount() == 0
+
+    controller.set_accessible_project_ids({first.id})
+    dialog.refresh_projects()
+
+    assert dialog.projects_table.rowCount() == 1
+    assert dialog.projects_table.item(0, 0).text() == first.display_name
+    controller.shutdown()
+
+
+def test_existing_managed_labels_still_confirm_project_readiness(
+    qtbot, session, monkeypatch
+):
+    controller = GitLabSessionController(session_factory=lambda: session)
+    dialog = GitLabSettingsDialog(session, controller)
+    qtbot.addWidget(dialog)
+    starts = []
+    monkeypatch.setattr(
+        dialog,
+        "_start",
+        lambda operation, succeeded: starts.append((operation, succeeded)),
+    )
+    preview = SimpleNamespace(local_project_id=1, missing_labels=())
+
+    dialog._labels_preview_ready(preview)
+
+    assert len(starts) == 1
+    assert starts[0][1] == dialog._labels_bootstrapped
     controller.shutdown()
 
 

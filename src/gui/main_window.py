@@ -35,7 +35,7 @@ from src.gui.widgets.gitlab_sync_dialogs import (
     ConflictResolutionDialog,
     SyncPreviewDialog,
 )
-from src.services.gitlab_sync_service import GitLabSyncService
+from src.services.gitlab_sync_service import GitLabSyncService, SyncRemoteMissingError
 
 
 class MainWindow(QMainWindow):
@@ -647,13 +647,30 @@ class MainWindow(QMainWindow):
         item = self.bug_reports_table.item(row, 0)
         bug = BugReportService.get_by_id(self.session, item.text()) if item else None
         binding = bug.gitlab_binding if bug is not None else None
+        has_project_access = self._has_gitlab_project_access(
+            bug.gitlab_project_id if bug is not None else None
+        )
         self.sync_btn.setEnabled(
             self.gitlab_controller is not None
             and binding is not None
             and binding.issue_iid is not None
+            and has_project_access
         )
         self.open_gitlab_btn.setEnabled(
-            binding is not None and bool(binding.issue_web_url)
+            binding is not None
+            and bool(binding.issue_web_url)
+            and has_project_access
+        )
+
+    def _has_gitlab_project_access(self, local_project_id):
+        if local_project_id is None:
+            return True
+        if not hasattr(self.gitlab_controller, "accessible_project_ids"):
+            return True
+        accessible_ids = self.gitlab_controller.accessible_project_ids
+        return (
+            accessible_ids is not None
+            and local_project_id in accessible_ids
         )
     
     def get_current_table(self):
@@ -803,7 +820,12 @@ class MainWindow(QMainWindow):
             self.bug_reports_table.setItem(row, 2, QTableWidgetItem(br.status))
             self.bug_reports_table.setItem(row, 3, QTableWidgetItem(br.priority))
             self.bug_reports_table.setItem(row, 4, QTableWidgetItem(br.severity))
-            project_name = br.gitlab_project.display_name if br.gitlab_project else "—"
+            if br.gitlab_project is None:
+                project_name = "—"
+            elif self._has_gitlab_project_access(br.gitlab_project_id):
+                project_name = br.gitlab_project.display_name
+            else:
+                project_name = "Недоступен текущему пользователю"
             sync_state = br.gitlab_binding.sync_state if br.gitlab_binding else "local_only"
             self.bug_reports_table.setItem(row, 5, QTableWidgetItem(project_name))
             self.bug_reports_table.setItem(row, 6, QTableWidgetItem(sync_state))
@@ -876,7 +898,7 @@ class MainWindow(QMainWindow):
         self._gitlab_busy = busy
         self._update_action_states()
 
-    def _start_gitlab_operation(self, operation, succeeded):
+    def _start_gitlab_operation(self, operation, succeeded, failed=None):
         if self._gitlab_busy or self.gitlab_controller is None:
             return
         try:
@@ -885,7 +907,7 @@ class MainWindow(QMainWindow):
             self.gitlab_controller.start(
                 operation,
                 succeeded=succeeded,
-                failed=self._gitlab_failed,
+                failed=failed or self._gitlab_failed,
                 finished=self._gitlab_finished,
             )
         except Exception as error:
@@ -912,6 +934,40 @@ class MainWindow(QMainWindow):
                 session, bug_report_id
             ),
             self._sync_preview_ready,
+            lambda error: self._sync_preview_failed(error, bug_report_id),
+        )
+
+    def _sync_preview_failed(self, error, bug_report_id):
+        if not isinstance(error, SyncRemoteMissingError):
+            self._gitlab_failed(error)
+            return
+        self.session.expire_all()
+        self.load_artifacts()
+        answer = QMessageBox.question(
+            self,
+            "GitLab Issue удалён",
+            f"{error}\n\nЗакрыть баг {bug_report_id} локально?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._start_gitlab_operation(
+            lambda session, client: GitLabSyncService(client).close_missing_remote(
+                session, bug_report_id
+            ),
+            self._remote_missing_closed,
+        )
+
+    @Slot(object)
+    def _remote_missing_closed(self, result):
+        self.session.expire_all()
+        self.load_artifacts()
+        QMessageBox.information(
+            self,
+            "GitLab",
+            f"{result.bug_report_id} закрыт локально. Для восстановления откройте "
+            "его и выполните явную переопубликацию. Если локальная копия больше "
+            "не нужна, теперь её можно удалить.",
         )
 
     @Slot(object)
@@ -920,7 +976,13 @@ class MainWindow(QMainWindow):
         if preview.action == "none":
             self.session.expire_all()
             self.load_artifacts()
-            QMessageBox.information(self, "GitLab", "Локальная и remote версии совпадают")
+            message = (
+                "Последний snapshot восстановлен из GitLab. Локальная и remote "
+                "версии совпадают."
+                if getattr(preview, "base_recovered", False)
+                else "Локальная и remote версии совпадают"
+            )
+            QMessageBox.information(self, "GitLab", message)
             return
 
         resolutions = None
@@ -1012,11 +1074,13 @@ class MainWindow(QMainWindow):
             for index in selected_rows:
                 artifact_id = table.item(index.row(), 0).text()
                 bug = BugReportService.get_by_id(self.session, artifact_id)
-                if bug is not None and bug.gitlab_binding is not None:
+                if bug is not None and not BugReportService.can_hard_delete(bug):
                     QMessageBox.warning(
                         self,
                         "Удаление запрещено",
-                        "Опубликованный баг нельзя удалить. Закройте его через синхронизацию.",
+                        "Опубликованный баг нельзя удалить, пока синхронизация не "
+                        "подтвердит отсутствие GitLab Issue и не закроет "
+                        "баг локально.",
                     )
                     return
         

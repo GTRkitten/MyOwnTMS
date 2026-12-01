@@ -80,6 +80,8 @@ class GitLabSettingsDialog(QDialog):
         layout.addLayout(connection_actions)
 
         layout.addWidget(QLabel("Приватные проекты:"))
+        self.project_access_hint = QLabel()
+        layout.addWidget(self.project_access_hint)
         self.projects_table = QTableWidget(0, 5)
         self.projects_table.setHorizontalHeaderLabels(
             ["Название", "GitLab ID", "Path", "Labels", "Активен"]
@@ -151,6 +153,7 @@ class GitLabSettingsDialog(QDialog):
             self._show_error(error)
             return False
         self._update_token_state()
+        self.refresh_projects()
         return True
 
     def _apply_clicked(self) -> None:
@@ -163,10 +166,27 @@ class GitLabSettingsDialog(QDialog):
         self.token_input.clear()
         self.controller.clear_token()
         self._update_token_state()
+        self.refresh_projects()
 
     def refresh_projects(self) -> None:
         self.session.expire_all()
-        projects = self.session.query(GitLabProject).order_by(GitLabProject.id).all()
+        accessible_ids = self.controller.accessible_project_ids
+        if accessible_ids is None:
+            projects = []
+            self.project_access_hint.setText(
+                "Нажмите «Проверить соединение», чтобы показать только проекты, "
+                "в которых состоит текущий пользователь GitLab."
+            )
+        else:
+            projects = (
+                self.session.query(GitLabProject)
+                .filter(GitLabProject.id.in_(accessible_ids))
+                .order_by(GitLabProject.id)
+                .all()
+            ) if accessible_ids else []
+            self.project_access_hint.setText(
+                f"Доступно текущему пользователю: {len(projects)}"
+            )
         self.projects_table.setRowCount(len(projects))
         for row, project in enumerate(projects):
             name_item = QTableWidgetItem(project.display_name)
@@ -217,10 +237,19 @@ class GitLabSettingsDialog(QDialog):
             self._show_error(error)
 
     def _test_connection(self) -> None:
-        self._start(lambda _session, client: client.check_connection(), self._connection_ok)
+        self._start(
+            lambda session, client: (
+                client.check_connection(),
+                GitLabProjectService(client).accessible_project_ids(session),
+            ),
+            self._connection_ok,
+        )
 
     @Slot(object)
-    def _connection_ok(self, payload) -> None:
+    def _connection_ok(self, result) -> None:
+        payload, accessible_ids = result
+        self.controller.set_accessible_project_ids(accessible_ids)
+        self.refresh_projects()
         username = payload.get("username") if isinstance(payload, dict) else None
         suffix = f": {username}" if isinstance(username, str) and username else ""
         QMessageBox.information(self, "GitLab", f"Соединение установлено{suffix}")
@@ -238,6 +267,7 @@ class GitLabSettingsDialog(QDialog):
     @Slot(object)
     def _project_added(self, project) -> None:
         self.display_name_input.clear()
+        self.controller.add_accessible_project_id(project.id)
         self.refresh_projects()
         QMessageBox.information(
             self, "GitLab", f"Проект добавлен: {project.path_with_namespace}"
@@ -265,6 +295,7 @@ class GitLabSettingsDialog(QDialog):
             )
         else:
             QMessageBox.information(self, "GitLab labels", "Все managed labels уже существуют")
+            self._confirm_label_bootstrap(preview)
             return
         answer = QMessageBox.question(
             self,
@@ -274,6 +305,9 @@ class GitLabSettingsDialog(QDialog):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
+        self._confirm_label_bootstrap(preview)
+
+    def _confirm_label_bootstrap(self, preview) -> None:
         self._start(
             lambda session, client: GitLabProjectService(client).confirm_label_bootstrap(
                 session, preview.local_project_id, preview

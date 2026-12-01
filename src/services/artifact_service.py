@@ -10,7 +10,7 @@ from src.services.id_generator import generate_id
 
 
 class PublishedBugDeleteError(ValueError):
-    """A GitLab-bound bug must be closed instead of hard-deleted."""
+    """A GitLab-bound bug cannot be hard-deleted while its Issue may exist."""
 
 
 class PublishedBugDraftError(ValueError):
@@ -246,15 +246,25 @@ class BugReportService:
         return bug_report
     
     @staticmethod
+    def can_hard_delete(bug_report: BugReport) -> bool:
+        """Return whether deleting the local record cannot orphan a known Issue."""
+        binding = bug_report.gitlab_binding
+        return binding is None or (
+            binding.sync_state == 'remote_missing'
+            and bug_report.status == 'Закрыт'
+        )
+
+    @staticmethod
     def delete(session: Session, bug_report_id: str) -> bool:
         """Удаляет баг-репорт"""
         bug_report = BugReportService.get_by_id(session, bug_report_id)
         if not bug_report:
             return False
 
-        if bug_report.gitlab_binding is not None:
+        if not BugReportService.can_hard_delete(bug_report):
             raise PublishedBugDeleteError(
-                "Published bug reports cannot be hard-deleted; close the Issue instead"
+                "Опубликованный баг можно удалить только после того, как "
+                "синхронизация подтвердит отсутствие GitLab Issue и закроет баг локально"
             )
         
         session.delete(bug_report)

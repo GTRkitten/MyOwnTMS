@@ -1,14 +1,14 @@
 stages:
   - validate
 
-git-hygiene:
+repository-security:
   stage: validate
   script:
-    - python3 scripts/check_git_hygiene.py
+    - python3 scripts/scan_secrets.py
 
 unit-tests:
   stage: validate
   script:
-    - python3 -m pip install -r requirements-dev.txt
+    - python3 -m pip install --require-hashes --only-binary=:all: -r requirements-dev.txt
     # TASK-GL-001 has no Qt tests; GUI plugin activation starts in TASK-GL-006.
     - python3 -m pytest -p no:pytest-qt

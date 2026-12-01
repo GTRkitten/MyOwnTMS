@@ -6,7 +6,6 @@ import json
 from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from typing import Any, Mapping
-from urllib.parse import urlsplit
 
 from sqlalchemy.orm import Session
 
@@ -21,11 +20,20 @@ from src.services.gitlab_issue_codec import (
     SEVERITY_LABELS,
     STATUS_LABELS,
     ManagedBlockError,
+    ManagedBlockFormatError,
+    ManagedBlockMissingError,
+    ManagedBlockVersionError,
     ManagedIssueContent,
     managed_labels_for,
     merge_managed_labels,
     parse_managed_document,
     replace_managed_block,
+)
+from src.services.gitlab_issue_url import is_safe_issue_web_url
+from src.services.gitlab_project_service import (
+    GitLabProjectMembershipError,
+    GitLabProjectService,
+    GitLabProjectServiceError,
 )
 
 
@@ -70,6 +78,10 @@ class SyncBaseSnapshotError(SyncValidationError):
 
 class SyncRemoteStateError(GitLabSyncError):
     """The remote Issue violates the managed synchronization contract."""
+
+
+class SyncRemoteMissingError(SyncRemoteStateError):
+    """The bound Issue was confirmed missing while its project remains accessible."""
 
 
 class SyncPreviewStaleError(GitLabSyncError):
@@ -154,6 +166,7 @@ class SyncPreview:
     merged_attachment_markdown: tuple[str, ...]
     pending_attachment_removals: tuple[str, ...]
     _remote_issue: _RemoteIssue
+    base_recovered: bool = False
 
 
 @dataclass(frozen=True)
@@ -163,6 +176,13 @@ class SyncResult:
     pulled: bool
     sync_state: str
     remote_updated_at: datetime
+
+
+@dataclass(frozen=True)
+class RemoteMissingCloseResult:
+    bug_report_id: str
+    sync_state: str
+    status: str
 
 
 @dataclass(frozen=True)
@@ -343,18 +363,6 @@ def _parse_datetime(value: Any) -> datetime:
     return parsed.astimezone(timezone.utc).replace(tzinfo=None)
 
 
-def _origin(url: str) -> tuple[str, str, int] | None:
-    try:
-        parsed = urlsplit(url)
-        port = parsed.port
-    except (TypeError, ValueError):
-        return None
-    if not parsed.scheme or not parsed.hostname:
-        return None
-    scheme = parsed.scheme.lower()
-    return scheme, parsed.hostname.lower(), port or (443 if scheme == "https" else 80)
-
-
 def _remote_values(labels: tuple[str, ...], state: str) -> dict[str, str]:
     folded = [label.casefold() for label in labels]
     if folded.count("myowntms") != 1:
@@ -417,6 +425,28 @@ def _validated_resolutions(
     return choices
 
 
+def _managed_block_user_message(error: ManagedBlockError) -> str:
+    if isinstance(error, ManagedBlockMissingError):
+        return (
+            "Схема Issue повреждена: в description отсутствует служебный блок "
+            "MyOwnTMS. Восстановите ровно один блок между маркерами "
+            "MYOWNTMS:BEGIN и MYOWNTMS:END либо переопубликуйте баг."
+        )
+    if isinstance(error, ManagedBlockVersionError):
+        return (
+            "Схема Issue несовместима: версия служебного блока MyOwnTMS не "
+            "поддерживается (ожидается version=1). Верните version=1 и исходную "
+            "структуру секций."
+        )
+    if isinstance(error, ManagedBlockFormatError):
+        return (
+            "Схема Issue повреждена: служебный блок MyOwnTMS продублирован или "
+            f"имеет неверную структуру ({error}). Оставьте один блок, не меняйте "
+            "его маркеры, порядок и заголовки секций."
+        )
+    return "Схема служебного блока MyOwnTMS повреждена."
+
+
 class GitLabSyncService:
     """Builds confirmed sync previews and applies them without silent overwrites."""
 
@@ -425,26 +455,37 @@ class GitLabSyncService:
 
     def preview(self, session: Session, bug_report_id: str) -> SyncPreview:
         bug, binding, project = self._binding(session, bug_report_id)
-        base_state = _base_state(binding.base_snapshot)
-        base = base_state.snapshot
+        base_state = (
+            _base_state(binding.base_snapshot)
+            if binding.base_snapshot
+            else None
+        )
         local = _local_snapshot(bug)
         try:
+            self._revalidate_project(project)
             remote = self._fetch_remote(binding, project)
         except GitLabNotFoundError as error:
-            self._record_missing(session, binding, error)
-            raise SyncRemoteStateError(
-                "The linked GitLab Issue is missing; automatic republish is disabled"
-            ) from error
+            self._raise_remote_missing(session, binding, project, error)
         except (GitLabClientError, GitLabSyncError, ManagedBlockError) as error:
             state = "conflict" if isinstance(error, (SyncRemoteStateError, ManagedBlockError)) else "error"
             self._record_error(session, binding, error, state=state)
             if isinstance(error, GitLabSyncError):
                 raise
             if isinstance(error, ManagedBlockError):
-                raise SyncRemoteStateError(
-                    "Remote managed block is missing, malformed, or unsupported"
-                ) from error
+                raise SyncRemoteStateError(_managed_block_user_message(error)) from error
             raise
+
+        base_recovered = base_state is None
+        if base_state is None:
+            base_state = _BaseState(
+                snapshot=remote.snapshot,
+                attachment_markdown=remote.attachment_markdown,
+                pending_attachment_removals=(),
+            )
+            binding.base_snapshot = _snapshot_json(
+                remote.snapshot, remote.attachment_markdown
+            )
+        base = base_state.snapshot
 
         merge = three_way_merge(base, local, remote.snapshot)
         local_attachments = _local_attachment_markdown(base_state)
@@ -491,6 +532,7 @@ class GitLabSyncService:
             action = "none"
             sync_state = "synced"
         binding.sync_state = sync_state
+        binding.issue_web_url = remote.web_url
         binding.last_error_type = None
         binding.last_error_http_status = None
         binding.last_error_request_id = None
@@ -516,6 +558,7 @@ class GitLabSyncService:
             merged_attachment_markdown=merged_attachments,
             pending_attachment_removals=base_state.pending_attachment_removals,
             _remote_issue=remote,
+            base_recovered=base_recovered,
         )
 
     def confirm(
@@ -541,21 +584,17 @@ class GitLabSyncService:
         ):
             raise SyncPreviewStaleError("Local sync state changed after preview")
         try:
+            self._revalidate_project(project)
             current_remote = self._fetch_remote(binding, project)
         except GitLabNotFoundError as error:
-            self._record_missing(session, binding, error)
-            raise SyncRemoteStateError(
-                "The linked GitLab Issue is missing; automatic republish is disabled"
-            ) from error
+            self._raise_remote_missing(session, binding, project, error)
         except (GitLabClientError, GitLabSyncError, ManagedBlockError) as error:
             state = "conflict" if isinstance(error, (SyncRemoteStateError, ManagedBlockError)) else "error"
             self._record_error(session, binding, error, state=state)
             if isinstance(error, GitLabSyncError):
                 raise
             if isinstance(error, ManagedBlockError):
-                raise SyncRemoteStateError(
-                    "Remote managed block is missing, malformed, or unsupported"
-                ) from error
+                raise SyncRemoteStateError(_managed_block_user_message(error)) from error
             raise
         if not self._same_remote_revision(current_remote, preview._remote_issue):
             binding.sync_state = "conflict"
@@ -604,6 +643,7 @@ class GitLabSyncService:
                     bug, current_remote, desired, desired_attachments
                 )
                 if update_fields:
+                    self._revalidate_project(project)
                     put_remote = self._remote_issue(
                         self._client.update_issue(
                             project.gitlab_project_id,
@@ -626,10 +666,7 @@ class GitLabSyncService:
                         "GitLab Issue does not match the confirmed synchronization result"
                     )
             except GitLabNotFoundError as error:
-                self._record_missing(session, binding, error)
-                raise SyncRemoteStateError(
-                    "The linked GitLab Issue is missing; automatic republish is disabled"
-                ) from error
+                self._raise_remote_missing(session, binding, project, error)
             except (GitLabClientError, GitLabSyncError, ManagedBlockError) as error:
                 state = "conflict" if isinstance(
                     error, (SyncRemoteStateError, SyncVerificationError, ManagedBlockError)
@@ -639,7 +676,7 @@ class GitLabSyncService:
                     raise
                 if isinstance(error, ManagedBlockError):
                     raise SyncRemoteStateError(
-                        "Remote managed block is missing, malformed, or unsupported"
+                        _managed_block_user_message(error)
                     ) from error
                 raise
 
@@ -652,6 +689,7 @@ class GitLabSyncService:
         )
         self._apply_local(bug, desired)
         binding.remote_updated_at = verified.updated_at
+        binding.issue_web_url = verified.web_url
         binding.base_snapshot = _snapshot_json(
             desired, desired_attachments
         )
@@ -666,6 +704,34 @@ class GitLabSyncService:
             pulled=pulled,
             sync_state="synced",
             remote_updated_at=verified.updated_at,
+        )
+
+    def close_missing_remote(
+        self, session: Session, bug_report_id: str
+    ) -> RemoteMissingCloseResult:
+        """Explicitly close a local bug after confirming its Issue is still absent."""
+
+        bug, binding, project = self._binding(session, bug_report_id)
+        try:
+            GitLabProjectService(self._client).revalidate_project(project)
+        except GitLabProjectMembershipError as error:
+            raise SyncValidationError(str(error)) from error
+        except GitLabProjectServiceError as error:
+            raise SyncValidationError(
+                "Не удалось безопасно проверить доступ к GitLab project"
+            ) from error
+        try:
+            self._fetch_remote(binding, project)
+        except GitLabNotFoundError as error:
+            bug.status = "Закрыт"
+            self._record_missing(session, binding, error)
+            return RemoteMissingCloseResult(
+                bug_report_id=bug.id,
+                sync_state="remote_missing",
+                status=bug.status,
+            )
+        raise SyncPreviewStaleError(
+            "GitLab Issue снова доступен; выполните обычную синхронизацию"
         )
 
     @staticmethod
@@ -721,18 +787,24 @@ class GitLabSyncService:
             or state not in {"opened", "closed"}
         ):
             raise SyncRemoteStateError("GitLab Issue metadata is invalid")
-        expected_path = f"{urlsplit(project.web_url).path.rstrip('/')}/-/issues/{iid}"
-        parsed_url = urlsplit(web_url)
         if (
             issue_id != binding.issue_id
             or iid != binding.issue_iid
-            or (binding.issue_web_url is not None and web_url != binding.issue_web_url)
-            or _origin(web_url) != _origin(self._client.origin)
-            or parsed_url.username is not None
-            or parsed_url.password is not None
-            or parsed_url.path.rstrip("/") != expected_path
-            or parsed_url.query
-            or parsed_url.fragment
+            or not is_safe_issue_web_url(
+                web_url,
+                project_web_url=project.web_url,
+                issue_iid=iid,
+                expected_origin=self._client.origin,
+            )
+            or (
+                binding.issue_web_url is not None
+                and not is_safe_issue_web_url(
+                    binding.issue_web_url,
+                    project_web_url=project.web_url,
+                    issue_iid=iid,
+                    expected_origin=self._client.origin,
+                )
+            )
         ):
             raise SyncRemoteStateError("GitLab Issue identity is invalid")
         try:
@@ -825,7 +897,6 @@ class GitLabSyncService:
         return (
             left.issue_id == right.issue_id
             and left.issue_iid == right.issue_iid
-            and left.web_url == right.web_url
             and left.title == right.title
             and left.description == right.description
             and {label.casefold() for label in left.labels}
@@ -841,6 +912,39 @@ class GitLabSyncService:
         session: Session, binding: GitLabBinding, error: GitLabNotFoundError
     ) -> None:
         GitLabSyncService._record_error(session, binding, error, state="remote_missing")
+
+    def _revalidate_project(self, project: GitLabProject) -> None:
+        """Reject project drift before trusting or mutating its bound Issue."""
+
+        try:
+            GitLabProjectService(self._client).revalidate_project(project)
+        except GitLabProjectMembershipError as error:
+            raise SyncValidationError(str(error)) from error
+        except GitLabProjectServiceError as error:
+            raise SyncValidationError(
+                "Не удалось безопасно проверить GitLab project"
+            ) from error
+
+    def _raise_remote_missing(
+        self,
+        session: Session,
+        binding: GitLabBinding,
+        project: GitLabProject,
+        error: GitLabNotFoundError,
+    ) -> None:
+        try:
+            GitLabProjectService(self._client).revalidate_project(project)
+        except GitLabProjectMembershipError as membership_error:
+            raise SyncValidationError(str(membership_error)) from membership_error
+        except GitLabProjectServiceError as project_error:
+            raise SyncValidationError(
+                "Не удалось безопасно проверить доступ к GitLab project"
+            ) from project_error
+        self._record_missing(session, binding, error)
+        raise SyncRemoteMissingError(
+            "Связанный GitLab Issue удалён. Баг можно закрыть локально через "
+            "синхронизацию или явно переопубликовать из редактора."
+        ) from error
 
     @staticmethod
     def _record_error(

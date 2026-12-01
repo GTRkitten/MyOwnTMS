@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Heuristic secret scan with redacted, path-only findings.
+"""Repository path-policy and provider-format secret gate.
 
-The scanner checks non-ignored worktree files and every reachable Git blob.
-It never prints matching text or secret values.
+The scanner checks the raw bytes of non-ignored worktree files and every
+reachable Git blob, including binary blobs. It also rejects forbidden tracked
+paths and opaque content in the current tree. It never prints matching text or
+secret values.
 """
 
 from __future__ import annotations
@@ -10,7 +12,61 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+
+FORBIDDEN_DIRECTORIES = {"__pycache__", "attachments", "build", "data", "dist"}
+SQLITE_PATH = re.compile(r"\.(?:db|sqlite|sqlite3)(?:$|[-.])", re.IGNORECASE)
+VIM_SWAP_PATH = re.compile(r"\.sw[a-p]$", re.IGNORECASE)
+NANO_SAVE_PATH = re.compile(r"\.save(?:\.\d+)?$", re.IGNORECASE)
+OPAQUE_OR_EXECUTABLE_SUFFIXES = {
+    ".7z",
+    ".bz2",
+    ".dll",
+    ".docm",
+    ".docx",
+    ".dylib",
+    ".exe",
+    ".gz",
+    ".jar",
+    ".msi",
+    ".odp",
+    ".ods",
+    ".odt",
+    ".pdf",
+    ".pptm",
+    ".pptx",
+    ".pyd",
+    ".rar",
+    ".so",
+    ".tar",
+    ".tbz",
+    ".tbz2",
+    ".tgz",
+    ".txz",
+    ".wasm",
+    ".whl",
+    ".xlsm",
+    ".xlsx",
+    ".xz",
+    ".zip",
+}
+EDITOR_OR_OS_NAMES = {".ds_store", "desktop.ini", "thumbs.db"}
+OPAQUE_SIGNATURES: tuple[tuple[str, bytes], ...] = (
+    ("7z", b"7z\xbc\xaf'\x1c"),
+    ("bzip2", b"BZh"),
+    ("elf", b"\x7fELF"),
+    ("gzip", b"\x1f\x8b"),
+    ("ole-container", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
+    ("pdf", b"%PDF-"),
+    ("pe", b"MZ"),
+    ("rar", b"Rar!\x1a\x07"),
+    ("sqlite", b"SQLite format 3\x00"),
+    ("xz", b"\xfd7zXZ\x00"),
+    ("zip", b"PK\x03\x04"),
+    ("zip-empty", b"PK\x05\x06"),
+    ("zip-spanned", b"PK\x07\x08"),
+)
 
 
 PATTERNS: tuple[tuple[str, re.Pattern[bytes]], ...] = (
@@ -62,23 +118,79 @@ def git_bytes(*args: str, input_data: bytes | None = None) -> bytes:
     ).stdout
 
 
-def is_binary(data: bytes) -> bool:
-    return b"\0" in data[:8192]
+def violation_reason(path: str) -> str | None:
+    normalized = PurePosixPath(path)
+    lower_path = path.lower()
+    lower_name = normalized.name.lower()
+
+    forbidden_component = next(
+        (part for part in normalized.parts if part.lower() in FORBIDDEN_DIRECTORIES),
+        None,
+    )
+    if forbidden_component:
+        return f"forbidden directory: {forbidden_component}"
+
+    if (
+        len(normalized.parts) == 2
+        and normalized.parts[0].lower() == "context"
+        and normalized.suffix.lower() == ".json"
+    ):
+        return "raw context JSON"
+
+    if lower_name.endswith((".pyc", ".pyo", ".pyd")):
+        return "Python bytecode"
+
+    if SQLITE_PATH.search(lower_path):
+        return "SQLite runtime/backup"
+
+    if (
+        VIM_SWAP_PATH.search(lower_name)
+        or NANO_SAVE_PATH.search(lower_name)
+        or lower_name.endswith(("~", ".tmp", ".temp", ".bak"))
+        or lower_name.startswith(".#")
+        or (lower_name.startswith("#") and lower_name.endswith("#"))
+    ):
+        return "editor transient/backup"
+
+    if lower_name in EDITOR_OR_OS_NAMES:
+        return "OS metadata"
+
+    if normalized.suffix.lower() in OPAQUE_OR_EXECUTABLE_SUFFIXES:
+        return "opaque archive/document or executable"
+
+    return None
+
+
+def opaque_content_type(data: bytes) -> str | None:
+    for content_type, signature in OPAQUE_SIGNATURES:
+        if data.startswith(signature):
+            return content_type
+    if len(data) >= 262 and data[257:262] == b"ustar":
+        return "tar"
+    return None
 
 
 def matched_types(data: bytes) -> set[str]:
-    if is_binary(data):
-        return set()
-
     matches: set[str] = set()
     for finding_type, pattern in PATTERNS:
         for match in pattern.finditer(data):
             if finding_type == "assigned-credential":
                 candidate = match.group(1).strip().lower()
-                if candidate in PLACEHOLDERS or candidate.startswith((b"<", b"${", b"{{")):
+                if candidate in PLACEHOLDERS or candidate.startswith(
+                    (b"<", b"${", b"{{")
+                ):
                     continue
             matches.add(finding_type)
     return matches
+
+
+def redacted_path(path: str) -> str:
+    """Return a printable path without provider-format values or controls."""
+    redacted = path.encode("utf-8", errors="surrogateescape")
+    for _, pattern in PATTERNS:
+        redacted = pattern.sub(b"[REDACTED]", redacted)
+    decoded = redacted.decode("utf-8", errors="backslashreplace")
+    return ascii(decoded)
 
 
 def worktree_findings() -> set[tuple[str, str]]:
@@ -88,10 +200,17 @@ def worktree_findings() -> set[tuple[str, str]]:
         if not raw_path:
             continue
         path = raw_path.decode("utf-8", errors="surrogateescape")
+        if reason := violation_reason(path):
+            finding_type = "path-policy/" + re.sub(
+                r"[^a-z0-9]+", "-", reason.lower()
+            ).strip("-")
+            findings.add((finding_type, path))
         try:
             data = Path(path).read_bytes()
         except (FileNotFoundError, IsADirectoryError, PermissionError):
             continue
+        if content_type := opaque_content_type(data):
+            findings.add((f"opaque-content/{content_type}", path))
         for finding_type in matched_types(data):
             findings.add((finding_type, path))
     return findings
@@ -133,15 +252,20 @@ def main() -> int:
 
     for scope, findings in (("worktree", current), ("history", history)):
         for finding_type, path in sorted(findings):
-            print(f"FINDING type={scope}/{finding_type} path={path}")
+            print(
+                f"FINDING type={scope}/{finding_type} path={redacted_path(path)}"
+            )
 
     total = len(current) + len(history)
     print(
-        "Secret scan completed: "
+        "Repository security scan completed: "
         f"worktree_findings={len(current)} history_findings={len(history)}."
     )
     if total:
-        print("Only finding types and paths are shown; values are always redacted.")
+        print(
+            "Only finding types and redacted paths are shown; "
+            "values are never printed."
+        )
         return 1
     return 0
 

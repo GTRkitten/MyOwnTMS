@@ -53,7 +53,12 @@ class PublishPreviewDialog(QDialog):
             QLabel(
                 f"Проект: {preview.project_display_name} "
                 f"({preview.project_path_with_namespace})\n"
-                f"Issue: {preview.issue_title}"
+                f"Issue: {preview.issue_title}\n"
+                + (
+                    "Ранее связанный Issue удалён: будет создан новый Issue."
+                    if getattr(preview, "is_republish", False)
+                    else ""
+                )
             )
         )
 
@@ -104,6 +109,12 @@ class SyncPreviewDialog(QDialog):
             QLabel(
                 f"Действие: {preview.action}; Issue !{preview.issue_iid}. "
                 "Запись выполняется только после подтверждения."
+                + (
+                    "\nПоследний snapshot восстановлен из текущего Issue. "
+                    "Локальные отличия показаны как изменения для отправки."
+                    if getattr(preview, "base_recovered", False)
+                    else ""
+                )
             )
         )
         snapshot_fields = tuple(

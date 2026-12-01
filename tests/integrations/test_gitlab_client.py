@@ -348,10 +348,35 @@ def test_http_failures_are_typed_and_redacted(status, expected_error):
         client.close()
 
     error_text = str(raised.value)
-    assert f"HTTP {status}" in error_text
-    assert "safe-request-123" in error_text
+    if status == 401:
+        assert "неверный формат" in error_text
+        assert "401" not in error_text
+    else:
+        assert f"HTTP {status}" in error_text
+        assert "safe-request-123" in error_text
     assert secret_body not in error_text
     assert "test-pat-secret" not in repr(raised.value)
+
+
+def test_lists_only_current_user_member_projects_with_bounded_pagination():
+    observed = []
+
+    def handler(request):
+        observed.append(request)
+        return httpx.Response(200, json=[{"id": 11}])
+
+    client, _ = _client(handler)
+    try:
+        assert client.list_member_projects(page=2) == [{"id": 11}]
+    finally:
+        client.close()
+
+    params = observed[0].url.params
+    assert params["membership"] == "true"
+    assert params["simple"] == "true"
+    assert params["archived"] == "false"
+    assert params["per_page"] == "100"
+    assert params["page"] == "2"
 
 
 def test_rate_limit_exposes_bounded_retry_after_without_retrying():

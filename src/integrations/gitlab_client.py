@@ -221,12 +221,12 @@ class SessionToken:
 
     def set(self, token: str) -> None:
         if not isinstance(token, str):
-            raise GitLabInputError("GitLab token must be text")
+            raise GitLabInputError("Неверный формат токена GitLab")
         value = token.strip()
         if not value or len(value) > 2048 or not value.isascii():
-            raise GitLabInputError("GitLab token format is invalid")
+            raise GitLabInputError("Неверный формат токена GitLab")
         if any(character.isspace() or ord(character) < 33 for character in value):
-            raise GitLabInputError("GitLab token format is invalid")
+            raise GitLabInputError("Неверный формат токена GitLab")
         with self._lock:
             self._value = value
 
@@ -454,10 +454,11 @@ class GitLabApiClient:
         request_id = _safe_request_id(response)
         if status == 401:
             error = GitLabAuthenticationError(
-                "GitLab authentication failed",
-                status_code=status,
-                request_id=request_id,
+                "Токен GitLab имеет неверный формат, недействителен или истёк. "
+                "Введите действующий Personal Access Token (PAT)",
             )
+            error.status_code = status
+            error.request_id = request_id
         elif status == 403:
             error = GitLabPermissionError(
                 "GitLab permission denied",
@@ -512,6 +513,24 @@ class GitLabApiClient:
         project_id = _positive_id(project_id, "project_id")
         return self._request(
             "GET", f"projects/{project_id}", expected_status=200
+        )
+
+    def list_member_projects(self, *, page: int = 1) -> list[dict[str, Any]]:
+        """Return projects in which the current authenticated user is a member."""
+
+        page = _positive_id(page, "page")
+        return self._request(
+            "GET",
+            "projects",
+            expected_status=200,
+            params={
+                "membership": True,
+                "simple": True,
+                "archived": False,
+                "per_page": 100,
+                "page": page,
+            },
+            expected_json_type=list,
         )
 
     def list_labels(

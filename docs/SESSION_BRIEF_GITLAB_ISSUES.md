@@ -30,7 +30,9 @@ PAT на диск.
 8. Один локальный bug создаёт не более одного Issue после timeout/retry.
 9. PNG/JPEG uploads возобновляются без дублей.
 10. Sync выполняет field-level three-way merge и не затирает конфликт молча.
-11. Опубликованный баг закрывается, но не hard-delete.
+11. Опубликованный баг не hard-delete, пока Issue существует; после
+    подтверждённого `remote_missing` и локального закрытия локальную копию можно
+    удалить.
 12. GUI не блокируется сетевыми операциями.
 13. Windows EXE проходит LAN/TLS/offline acceptance.
 14. `docs/SRS.md`, `docs/CONTEXT.md` и этот brief отражают фактический статус.
@@ -80,7 +82,8 @@ git diff --check
   `context/*.json` — 4 файла;
 - перечисленные paths удалены только из index; локальная DB и 16 вложений
   подтверждены на месте;
-- `python3 scripts/check_git_hygiene.py` — PASS;
+- tracked-path hygiene check (теперь объединён с redacted secret scan в
+  `scripts/scan_secrets.py`) — PASS;
 - `python3 scripts/scan_secrets.py` — PASS, worktree findings: 0, reachable
   history findings: 0; scanner выводит только тип и путь;
 - `.gitlab-ci.yml` job — NOT RUN (GitLab/runner ещё не развёрнут);
@@ -303,14 +306,21 @@ internal CA, LAN, GUI conflict flow и Windows EXE — NOT RUN.
 
 **DoD:**
 1. Сохраняется normalized base snapshot последней успешной sync.
+   Если snapshot отсутствует при существующем валидном Issue, baseline
+   восстанавливается из remote, а локальные отличия требуют обычного preview;
+   повреждённый snapshot автоматически не восстанавливается.
 2. Реализован pure three-way merge `base/local/remote`.
 3. Remote-only применяется локально; local-only отправляется после preview.
 4. Non-overlapping changes объединяются с итоговым preview.
 5. Same-field conflict требует выбора local/remote для каждого поля.
 6. Corrupt/missing/version-unknown block fail-closed для write.
 7. Status/label/state mapping соответствует SRS.
-8. Published bug hard-delete заблокирован; Close/Reopen синхронизируются.
-9. Missing Issue становится `remote_missing` без auto-republish.
+8. Published bug hard-delete заблокирован, пока Issue существует; после
+   подтверждённого `remote_missing` и локального закрытия локальную копию можно
+   удалить. Close/Reopen синхронизируются.
+9. Missing Issue становится `remote_missing`: Sync допускает отдельное
+   подтверждение локального закрытия, а новый Issue — только новый preview и
+   явное подтверждение re-publish.
 10. Остаточная GET→PUT race документирована и после PUT выполняется контрольное
     чтение текущего remote state.
 
@@ -327,10 +337,12 @@ content, inconsistent labels/state, remote deletion и concurrent changes.
   write; внешний Markdown и unmanaged labels сохраняются;
 - missing/corrupt/version-unknown block, duplicate/unknown managed labels,
   identity mismatch и inconsistent status/state fail-closed;
-- remote `404` сохраняет `remote_missing` и не выполняет create/re-publish;
-  другие API failures сохраняют безопасный `error` metadata;
+- remote Issue `404` повторно проверяет доступ к project, сохраняет
+  `remote_missing` и не выполняет create/re-publish в том же действии; project
+  `404` показывает отсутствие членства/доступа без технического кода;
 - Close/Reopen проверены в обе стороны; hard-delete GitLab-bound bug блокируется
-  в `BugReportService`, а обычное редактирование меняет sync state на
+  в `BugReportService`, кроме закрытой локальной копии с подтверждённым
+  `remote_missing`, а обычное редактирование меняет sync state на
   `local_changed`;
 - после PUT выполняется контрольный GET; изменение между PUT и control read
   переводит binding в `conflict`. Неатомарная GET→PUT race остаётся
@@ -347,14 +359,37 @@ concurrent remote edit требует explicit choice. GitLab-bound bug нель
 в `Черновик` на service boundary. Focused sync/lifecycle tests — **27 passed**;
 полный неграфический suite — **102 passed**.
 
+**Correction evidence 2026-11-30:** текущий PAT получает только сохранённые
+project profiles из `GET /projects?membership=true`; локальные баги всегда
+видимы offline, но имя недоступного проекта маскируется, а Sync/Open отключены.
+Удалённый Issue можно явно закрыть
+локально через Sync либо переопубликовать только после нового preview; новый
+Issue получает новый marker. Ошибки `401`, project `404` и три класса поломки
+managed block получили предметные сообщения. Неграфический изолированный suite
+— **118 passed**; GUI/real GitLab/Windows — **NOT RUN**.
+
+**Snapshot recovery evidence 2026-11-30:** существующий binding с валидным
+Issue и отсутствующим `base_snapshot` восстанавливает baseline только после GET
+и полной проверки managed schema/identity. Локальные отличия отображаются как
+`push` и отправляются только после подтверждения; повреждённый JSON остаётся
+fail-closed до сети. Неграфический suite — **119 passed**; GUI/real GitLab —
+**NOT RUN**.
+
+**Remote-missing delete correction 2026-11-30:** service boundary и GUI
+разрешают удалить только закрытую локальную копию со статусом binding
+`remote_missing`. Синхронизируемые bindings и `remote_missing` до отдельного
+локального закрытия остаются fail-closed. Focused service regression —
+`3 passed`; sync/lifecycle — `32 passed`; неграфический suite — `121 passed`;
+focused headless GUI delete — `2 passed`; полный изолированный suite —
+`137 passed`.
+
 ## TASK-GL-006 — PySide6 UX
 
 **Dependencies:** `TASK-GL-003`, `TASK-GL-004`, `TASK-GL-005`.
 
-**Status:** Implemented locally. Текущий GUI suite NOT RUN: в доступном
-interpreter отсутствуют `pytest` и `PySide6`; исторический Qt run также был
-заблокирован отсутствующей `libEGL.so.1`. Manual responsiveness, real
-GitLab/TLS/LAN и Windows EXE — NOT RUN.
+**Status:** Implemented locally. Headless GUI suite PASS во временном venv с
+распакованной только в `/tmp` `libEGL.so.1`; системные библиотеки не изменялись.
+Manual responsiveness, real GitLab/TLS/LAN и Windows EXE — NOT RUN.
 
 **Outcome:** Вся интеграция доступна через понятный GUI без блокировки event loop.
 
@@ -403,7 +438,8 @@ focused GUI tests, но текущий запуск — **NOT RUN**: импор�
 dialog в main toolbar и показываются только на вкладке багов. Edit, Sync и Open
 in GitLab требуют ровно одну выбранную строку; Preview/Publish остался в
 редакторе. Добавлен focused selection-state regression. `compileall` — **PASS**;
-pytest-qt — **NOT RUN** в текущем interpreter: отсутствуют `pytest` и `PySide6`.
+pytest-qt — **NOT RUN** в текущих interpreter: отсутствуют
+`PySide6`/`pytest-qt`.
 
 ## TASK-GL-007 — package и LAN acceptance
 

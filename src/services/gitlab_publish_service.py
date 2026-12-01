@@ -26,6 +26,7 @@ from src.integrations.gitlab_client import (
     GitLabClientError,
     GitLabConnectionError,
     GitLabMalformedResponseError,
+    GitLabNotFoundError,
     GitLabServerError,
     GitLabTimeoutError,
     GitLabUnexpectedResponseError,
@@ -39,8 +40,10 @@ from src.services.gitlab_issue_codec import (
     replace_managed_block,
     serialize_managed_block,
 )
+from src.services.gitlab_issue_url import is_safe_issue_web_url, same_origin
 from src.services.gitlab_project_service import (
     GitLabManagedLabelsMissingError,
+    GitLabProjectMembershipError,
     GitLabProjectService,
     GitLabProjectServiceError,
 )
@@ -80,6 +83,10 @@ class PublishDuplicateIssueError(GitLabPublishError):
 
 class PublishRemoteResponseError(GitLabPublishError):
     """GitLab returned unsafe or incomplete publish metadata."""
+
+
+class PublishRemoteMissingError(GitLabPublishError):
+    """The old Issue is absent and requires a fresh explicit publish preview."""
 
 
 class PublishUploadOutcomeUncertainError(GitLabPublishError):
@@ -150,6 +157,7 @@ class PublishPreview:
     fields: tuple[PublishFieldPreview, ...]
     labels: tuple[str, ...]
     files: tuple[PublishFilePreview, ...]
+    is_republish: bool = False
 
 
 @dataclass(frozen=True)
@@ -238,17 +246,6 @@ def _read_validated_image(attachment: Attachment) -> tuple[bytes, str, str, str]
     if actual_type != expected_type:
         raise PublishValidationError("Attachment extension does not match its content")
     return content, actual_type, hashlib.sha256(content).hexdigest(), _safe_upload_name(attachment)
-
-
-def _origin(url: str) -> tuple[str, str, int] | None:
-    try:
-        parsed = urlsplit(url)
-        port = parsed.port
-    except (TypeError, ValueError):
-        return None
-    if not parsed.scheme or not parsed.hostname:
-        return None
-    return parsed.scheme.lower(), parsed.hostname.lower(), port or (443 if parsed.scheme.lower() == "https" else 80)
 
 
 def _parse_datetime(value: Any) -> datetime:
@@ -344,6 +341,10 @@ class GitLabPublishService:
             fields=fields,
             labels=labels,
             files=tuple(files),
+            is_republish=(
+                bug.gitlab_binding is not None
+                and bug.gitlab_binding.sync_state == "remote_missing"
+            ),
         )
 
     def publish(
@@ -362,7 +363,9 @@ class GitLabPublishService:
         bug = session.get(BugReport, bug_report_id)
         project = self._validated_project(bug)
         self._revalidate_project(session, project)
-        binding, created_locally = self._get_or_create_binding(session, bug, project)
+        binding, created_locally, allow_republish = self._get_or_create_binding(
+            session, bug, project
+        )
 
         uploaded_ids: list[int] = []
         reused_ids: list[int] = []
@@ -374,6 +377,7 @@ class GitLabPublishService:
                 bug,
                 preview,
                 created_locally=created_locally,
+                allow_republish=allow_republish,
             )
             self._assert_matching_marker(remote, binding)
             markdown = []
@@ -493,6 +497,8 @@ class GitLabPublishService:
                 reused_attachment_ids=tuple(reused_ids),
                 sync_state=binding.sync_state,
             )
+        except PublishRemoteMissingError:
+            raise
         except (
             GitLabClientError,
             GitLabPublishError,
@@ -517,7 +523,7 @@ class GitLabPublishService:
             raise PublishValidationError("The GitLab project is not active and private")
         if project.labels_ready_at is None:
             raise PublishValidationError("The GitLab project labels are not ready")
-        if _origin(project.web_url) != _origin(self._client.origin):
+        if not same_origin(project.web_url, self._client.origin):
             raise PublishValidationError(
                 "The GitLab project belongs to a different configured origin"
             )
@@ -536,6 +542,8 @@ class GitLabPublishService:
             raise PublishValidationError(
                 "The GitLab project labels must be previewed and prepared again"
             ) from error
+        except GitLabProjectMembershipError as error:
+            raise PublishValidationError(str(error)) from error
         except GitLabProjectServiceError as error:
             raise PublishValidationError(
                 "The GitLab project could not be safely revalidated"
@@ -603,16 +611,17 @@ class GitLabPublishService:
     @staticmethod
     def _get_or_create_binding(
         session: Session, bug: BugReport, project: GitLabProject
-    ) -> tuple[GitLabBinding, bool]:
+    ) -> tuple[GitLabBinding, bool, bool]:
         binding = bug.gitlab_binding
         if binding is not None:
             if binding.project_id != project.id:
                 raise PublishBindingConflictError(
                     "Published bug cannot be moved to another GitLab project"
                 )
+            allow_republish = binding.sync_state == "remote_missing"
             binding.sync_state = "publishing"
             session.commit()
-            return binding, False
+            return binding, False, allow_republish
         binding = GitLabBinding(
             bug_report=bug,
             project=project,
@@ -629,11 +638,12 @@ class GitLabPublishService:
                 raise PublishBindingConflictError(
                     "Published bug cannot be moved to another GitLab project"
                 ) from None
+            allow_republish = binding.sync_state == "remote_missing"
             binding.sync_state = "publishing"
             session.commit()
-            return binding, False
+            return binding, False, allow_republish
         session.refresh(binding)
-        return binding, True
+        return binding, True, False
 
     def _ensure_remote_issue(
         self,
@@ -644,12 +654,34 @@ class GitLabPublishService:
         preview: PublishPreview,
         *,
         created_locally: bool,
+        allow_republish: bool,
     ) -> _RemoteIssue:
         if binding.issue_iid is not None:
-            return self._remote_issue(
-                self._client.get_issue(project.gitlab_project_id, binding.issue_iid),
-                project,
-            )
+            try:
+                return self._remote_issue(
+                    self._client.get_issue(
+                        project.gitlab_project_id, binding.issue_iid
+                    ),
+                    project,
+                )
+            except GitLabNotFoundError as error:
+                if not allow_republish:
+                    binding.sync_state = "remote_missing"
+                    binding.last_error_type = type(error).__name__[:100]
+                    binding.last_error_http_status = error.status_code
+                    binding.last_error_request_id = error.request_id
+                    session.commit()
+                    raise PublishRemoteMissingError(
+                        "Связанный GitLab Issue удалён. Повторите Preview и "
+                        "подтвердите создание нового Issue."
+                    ) from error
+                binding.sync_uid = str(uuid4())
+                binding.issue_id = None
+                binding.issue_iid = None
+                binding.issue_web_url = None
+                binding.remote_updated_at = None
+                binding.base_snapshot = None
+                session.commit()
 
         remote = None
         if not created_locally:
@@ -753,15 +785,11 @@ class GitLabPublishService:
             or state not in {"opened", "closed"}
         ):
             raise PublishRemoteResponseError("GitLab Issue metadata is invalid")
-        expected_path = f"{urlsplit(project.web_url).path.rstrip('/')}/-/issues/{iid}"
-        parsed_url = urlsplit(web_url)
-        if (
-            _origin(web_url) != _origin(self._client.origin)
-            or parsed_url.username is not None
-            or parsed_url.password is not None
-            or parsed_url.path.rstrip("/") != expected_path
-            or parsed_url.query
-            or parsed_url.fragment
+        if not is_safe_issue_web_url(
+            web_url,
+            project_web_url=project.web_url,
+            issue_iid=iid,
+            expected_origin=self._client.origin,
         ):
             raise PublishRemoteResponseError("GitLab Issue URL is invalid")
         return _RemoteIssue(
