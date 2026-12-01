@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
-    QLineEdit, QTextEdit, QComboBox, QPushButton,
+    QLineEdit, QComboBox, QPushButton,
     QLabel, QMessageBox, QListWidget, QFrame, QFileDialog,
     QScrollArea, QWidget, QProgressBar
 )
@@ -20,6 +20,7 @@ from src.services.link_service import LinkService
 from src.services.attachment_service import AttachmentService
 from src.config import ALLOWED_FILE_TYPES
 from src.services.gitlab_publish_service import GitLabPublishService
+from src.gui.widgets.plain_text import PlainTextEdit, PlainTextLabel
 
 
 class BugReportDialog(QDialog):
@@ -69,7 +70,7 @@ class BugReportDialog(QDialog):
         # Форма
         form_layout = QFormLayout()
         
-        self.id_label = QLabel()
+        self.id_label = PlainTextLabel()
         self.id_label.setProperty("dimmed", True)
         form_layout.addRow("ID:", self.id_label)
         
@@ -131,38 +132,38 @@ class BugReportDialog(QDialog):
         self.external_reference_input.setPlaceholderText("Номер обращения или внешняя ссылка")
         form_layout.addRow("Внешний номер:", self.external_reference_input)
 
-        self.sync_state_label = QLabel("local_only")
+        self.sync_state_label = PlainTextLabel("local_only")
         form_layout.addRow("Состояние sync:", self.sync_state_label)
         
         container_layout.addLayout(form_layout)
         
         # Поля ввода
         container_layout.addWidget(QLabel("Описание:"))
-        self.description_input = QTextEdit()
+        self.description_input = PlainTextEdit()
         self.description_input.setPlaceholderText("Опишите проблему")
         self.description_input.setMaximumHeight(80)
         container_layout.addWidget(self.description_input)
         
         container_layout.addWidget(QLabel("Шаги воспроизведения*:"))
-        self.reproduction_steps_input = QTextEdit()
+        self.reproduction_steps_input = PlainTextEdit()
         self.reproduction_steps_input.setPlaceholderText("Опишите шаги для воспроизведения бага")
         self.reproduction_steps_input.setMaximumHeight(120)
         container_layout.addWidget(self.reproduction_steps_input)
         
         container_layout.addWidget(QLabel("Ожидаемый результат*:"))
-        self.expected_result_input = QTextEdit()
+        self.expected_result_input = PlainTextEdit()
         self.expected_result_input.setPlaceholderText("Опишите ожидаемый результат")
         self.expected_result_input.setMaximumHeight(120)
         container_layout.addWidget(self.expected_result_input)
         
         container_layout.addWidget(QLabel("Фактический результат*:"))
-        self.actual_result_input = QTextEdit()
+        self.actual_result_input = PlainTextEdit()
         self.actual_result_input.setPlaceholderText("Опишите фактический результат")
         self.actual_result_input.setMaximumHeight(120)
         container_layout.addWidget(self.actual_result_input)
         
         container_layout.addWidget(QLabel("Окружение:"))
-        self.environment_input = QTextEdit()
+        self.environment_input = PlainTextEdit()
         self.environment_input.setPlaceholderText("Опишите окружение (ОС, браузер, версия и т.д.)")
         self.environment_input.setMaximumHeight(80)
         container_layout.addWidget(self.environment_input)
@@ -268,11 +269,11 @@ class BugReportDialog(QDialog):
         self.priority_combo.setCurrentText(artifact.priority)
         self.severity_combo.setCurrentText(artifact.severity)
         self.status_combo.setCurrentText(artifact.status)
-        self.description_input.setText(artifact.description or "")
-        self.reproduction_steps_input.setText(artifact.reproduction_steps)
-        self.expected_result_input.setText(artifact.expected_result)
-        self.actual_result_input.setText(artifact.actual_result)
-        self.environment_input.setText(artifact.environment or "")
+        self.description_input.setPlainText(artifact.description or "")
+        self.reproduction_steps_input.setPlainText(artifact.reproduction_steps)
+        self.expected_result_input.setPlainText(artifact.expected_result)
+        self.actual_result_input.setPlainText(artifact.actual_result)
+        self.environment_input.setPlainText(artifact.environment or "")
         project_index = self.project_combo.findData(artifact.gitlab_project_id)
         if project_index < 0 and artifact.gitlab_project_id is not None:
             self.project_combo.addItem(

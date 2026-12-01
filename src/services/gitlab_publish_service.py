@@ -20,6 +20,7 @@ from src.database.models import (
     GitLabAttachmentBinding,
     GitLabBinding,
     GitLabProject,
+    UnsafeAttachmentPathError,
 )
 from src.integrations.gitlab_client import (
     GitLabApiClient,
@@ -224,12 +225,15 @@ def _read_validated_image(attachment: Attachment) -> tuple[bytes, str, str, str]
     expected_type = _IMAGE_EXTENSIONS.get(extension)
     if expected_type is None:
         raise PublishValidationError("Only PNG and JPEG attachments can be uploaded")
-    path = attachment.get_absolute_path()
-    if not path.is_file():
-        raise PublishValidationError("Attachment file is missing")
     try:
-        with path.open("rb") as stream:
+        path = attachment.get_absolute_path()
+        if not path.is_file():
+            raise PublishValidationError("Attachment file is missing")
+        # Re-resolve the persisted path immediately before opening it.
+        with attachment.get_absolute_path().open("rb") as stream:
             content = stream.read(MAX_IMAGE_BYTES + 1)
+    except UnsafeAttachmentPathError:
+        raise PublishValidationError("Attachment file path is unsafe") from None
     except OSError:
         raise PublishValidationError("Attachment file cannot be read") from None
     if not content:

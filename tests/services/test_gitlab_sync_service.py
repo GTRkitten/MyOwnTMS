@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from src.config import ATTACHMENTS_DIR
 from src.database.models import (
     Attachment,
     Base,
@@ -161,7 +162,9 @@ def _attach_published_image(session, bug, binding, tmp_path):
         sort_keys=True,
         separators=(",", ":"),
     )
-    image_path = tmp_path / "screen.png"
+    attachment_dir = ATTACHMENTS_DIR / tmp_path.name
+    attachment_dir.mkdir(parents=True, exist_ok=True)
+    image_path = attachment_dir / "screen.png"
     image_path.write_bytes(b"\x89PNG\r\n\x1a\nimage")
     attachment = Attachment(
         artifact_id=bug.id,

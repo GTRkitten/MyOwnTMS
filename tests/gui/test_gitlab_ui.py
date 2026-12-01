@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QItemSelectionModel, QObject, Qt, Slot
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QDialog, QMessageBox
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -385,6 +386,54 @@ def test_main_toolbar_actions_follow_tab_and_selection_count(qtbot, session):
     assert not window.edit_action.isEnabled()
     assert not window.sync_btn.isEnabled()
     assert not window.open_gitlab_btn.isEnabled()
+
+
+def test_open_gitlab_revalidates_saved_issue_identity(qtbot, session, monkeypatch):
+    project = _project(session)
+    bug = _bug(session, project)
+    binding = GitLabBinding(
+        bug_report=bug,
+        project=project,
+        sync_uid="00000000-0000-4000-8000-000000000107",
+        issue_id=107,
+        issue_iid=7,
+        issue_web_url="https://external.example/customer/app/-/issues/7",
+        sync_state="synced",
+    )
+    session.add(binding)
+    session.commit()
+    opened = []
+    warnings = []
+    monkeypatch.setattr(
+        QDesktopServices,
+        "openUrl",
+        lambda url: opened.append(url.toString()) or True,
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        lambda *args, **kwargs: warnings.append(args[2]),
+    )
+    window = MainWindow(
+        session=session,
+        gitlab_controller=_ImmediateController(session),
+    )
+    qtbot.addWidget(window)
+    window.tabs.setCurrentIndex(1)
+    window.bug_reports_table.selectRow(0)
+
+    window.open_selected_bug_report_in_gitlab()
+
+    assert opened == []
+    assert warnings == ["Безопасный URL Issue недоступен"]
+
+    binding.issue_web_url = "https://gitlab.internal/customer/app/-/work_items/7"
+    session.commit()
+    window.open_selected_bug_report_in_gitlab()
+
+    assert opened == [
+        "https://gitlab.internal/customer/app/-/work_items/7"
+    ]
 
 
 def test_bound_local_bug_remains_visible_before_membership_refresh(qtbot, session):

@@ -112,6 +112,14 @@ GitLab Issue. GitLab-нода может находиться в LAN или бы
 3. Баг до первой публикации является исключительно локальным артефактом.
 4. Отсутствие GitLab, токена или сети не блокирует локальное создание,
    редактирование, поиск и экспорт.
+5. Названия, описания, шаги, результаты, условия и окружение имеют единый
+   контракт plain text независимо от локального или GitLab source.
+6. Viewer/editor widgets отображают и загружают эти поля буквально, без
+   auto-detect HTML/Qt rich text; edit/view cycle не изменяет содержимое.
+7. Markdown exporter литерализует все artifact-controlled values. PNG/JPEG
+   копируются рядом с отчётом под exporter-generated именами и подключаются
+   только relative references; absolute source path и customer filename в
+   документ не попадают.
 
 ### FR-2: Быстрая фиксация сообщения заказчика
 
@@ -312,6 +320,9 @@ GitLab Issue. GitLab-нода может находиться в LAN или бы
 - Никакое содержимое артефакта не отправляется до preview и подтверждения.
 - Внешние значения проходят length/type validation до записи в БД или GUI.
 - Неуправляемое содержимое GitLab не интерпретируется как команда.
+- Сохранённый путь вложения перед файловым действием обязан resolve-иться внутри
+  текущего `data/attachments`; сохранённый Issue URL перед открытием обязан
+  совпадать с настроенным GitLab origin, project path и связанным IID.
 
 ### NFR-3: Reliability
 
@@ -427,6 +438,8 @@ LAN-only формулировки GitLab brief являются историче
 | TASK-SEC-004 | Воспроизводимые и проверяемые dependencies | Implemented locally; clean Linux install/tests PASS; CI/Windows NOT RUN |
 | TASK-SEC-005 | Editor-artifact/history и CI secret gate | Implemented locally; tests PASS; live remote history VERIFIED; cleanup/CI execution NOT RUN |
 | TASK-SEC-006 | Privacy-safe logging экспорта | Implemented locally; focused/broader non-GUI tests PASS; Windows/CI NOT RUN |
+| TASK-SEC-007 | Plain-text GUI и переносимый literal-safe Markdown export | Implemented locally; Markdown/non-GUI tests PASS; GUI/CI/Windows NOT RUN |
+| TASK-SEC-008 | Containment attachment paths и точная Issue URL identity перед open | Implemented locally; focused/broader non-GUI tests PASS; GUI/remote/CI/Windows NOT RUN |
 
 ## Testing and Acceptance Criteria
 
@@ -596,6 +609,33 @@ username, customer filename и artifact content. PDF image loading выполн�
 не раскрывает customer path/filename. Synthetic focused source tests —
 `9 passed`; full non-GUI suite — `171 passed`. Реальные data/attachments и сеть не
 использовались; packaged Windows behavior и CI — **NOT RUN**.
+
+### KR-9: Rich-text interpretation and absolute paths in Markdown export
+
+`TASK-SEC-007` implemented locally. Artifact fields теперь имеют plain-text
+contract: динамические labels используют `Qt.PlainText`, многострочные editors
+не принимают rich text и загружаются через `setPlainText`. Markdown exporter
+пропускает каждое artifact-controlled значение через единую entity-based
+literal boundary; HTML tags, Markdown links и backtick fences остаются видимым
+текстом. PNG/JPEG копируются в sibling assets directory под generated именами,
+а отчёт содержит только relative percent-encoded references без source path и
+customer filename. Focused Markdown tests — `4 passed`; full non-GUI suite —
+`175 passed`. GUI regressions добавлены, но не запущены из-за отсутствующей
+system `libEGL.so.1`; GUI runtime, CI и Windows EXE — **NOT RUN**.
+
+### KR-10: Persisted attachment paths and browser-open URL identity
+
+`TASK-SEC-008` implemented locally. `Attachment.get_absolute_path()` теперь
+возвращает только resolved path внутри текущего `data/attachments`; штатные
+relative и legacy-absolute paths внутри каталога сохраняют совместимость, а
+absolute/traversal/symlink escape отклоняются. Удаление выполняет проверку до
+изменения binding/DB и повторяет её непосредственно перед `unlink`; GitLab
+upload и локальное открытие также повторно проверяют путь перед действием.
+`Открыть в GitLab` использует общую exact Issue/Work Item identity validation:
+HTTPS, настроенный origin, project path и IID. Focused synthetic tests —
+`75 passed`; full non-GUI suite — `180 passed`. Реальные runtime data и сеть не
+использовались. GUI regression добавлен, но QtWidgets не загрузился без
+`libEGL.so.1`; remote GitLab, CI и Windows EXE — **NOT RUN**.
 
 ## Decision Records
 
