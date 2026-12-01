@@ -425,7 +425,7 @@ LAN-only формулировки GitLab brief являются историче
 | TASK-SEC-002 | Fail-closed revalidation GitLab project перед sync | Implemented locally; focused/broader non-GUI tests PASS; remote/GUI/CI/Windows NOT RUN |
 | TASK-SEC-003 | Literal-safe PDF export недоверенного текста | Implemented locally; focused/broader non-GUI tests PASS; GUI/CI/Windows NOT RUN |
 | TASK-SEC-004 | Воспроизводимые и проверяемые dependencies | Implemented locally; clean Linux install/tests PASS; CI/Windows NOT RUN |
-| TASK-SEC-005 | Editor-artifact/history и CI secret gate | Planned; см. KR-7 |
+| TASK-SEC-005 | Editor-artifact/history и CI secret gate | Implemented locally; tests PASS; live remote history VERIFIED; cleanup/CI execution NOT RUN |
 | TASK-SEC-006 | Privacy-safe logging экспорта | Planned; см. KR-8 |
 
 ## Testing and Acceptance Criteria
@@ -564,16 +564,27 @@ manifest/lock files.
 `requirements-dev.txt`. Реальный GitLab CI и clean Windows install/build —
 **NOT RUN**.
 
-### KR-7: Reachable history contains an editor swap and secret gates are incomplete
+### KR-7: Editor/history artifacts and secret gates — remediated locally
 
-Удалённый из текущего tree `docs/.SESSION_BRIEF_GITLAB_ISSUES.md.swp` остаётся
-достижимым из локальных remote-tracking refs и содержит environment metadata.
-Текущий heuristic secret scanner пропускает binary blobs и не запускается в
-`.gitlab-ci.yml`; live external refs в ходе review не проверялись. Условие
-устранения: editor/cache artifacts блокируются до commit, обязательный CI gate
-покрывает этот класс файлов, а состояние реально опубликованных refs проверено
-отдельно. History rewrite или remote cleanup требуют явного решения владельца.
-План: `TASK-SEC-005`.
+Editor swap/save/backup/temp и OS metadata закрыты одновременно `.gitignore` и
+tracked-path policy единого `scripts/scan_secrets.py`. Opaque
+archives/documents и executable types проверяются по path и основным magic
+signatures; heuristic provider-format scan проверяет raw bytes text/binary
+worktree и всех locally reachable blobs, редактируя совпадения даже в выводимом
+пути. Единый `repository-security` job подключён в `.gitlab-ci.yml`.
+
+Synthetic временные Git repositories подтверждают отклонение swap и обнаружение
+credential-like значения в binary/reachable history без значения в stdout или
+stderr (`26 passed`); broader non-GUI suite — `166 passed`. Текущие worktree и
+локальная reachable history дали 0 findings.
+
+Read-only live `ls-remote` отдельно от cached refs подтвердил внешний `feature`
+на `0eaa60b7f338a8fdd7e3ccbbd59d49a0c679f273`; commit добавления удалённого из
+tree `docs/.SESSION_BRIEF_GITLAB_ISSUES.md.swp` является его предком. Historical
+swap, содержащий environment metadata, поэтому действительно опубликован.
+Scanner не нашёл в нём provider-format credential. Cleanup не выполнялся:
+history rewrite/force-push остаются отдельным координируемым и явно
+авторизуемым решением владельца. Реальный GitLab CI и Windows — **NOT RUN**.
 
 ### KR-8: Exporters log absolute attachment paths at DEBUG level
 

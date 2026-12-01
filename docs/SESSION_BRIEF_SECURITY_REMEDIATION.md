@@ -241,17 +241,19 @@ strategy. Новый dependency-management tool требует отдельно�
 **Dependencies:** Локальная preventive часть независима. Любая external history
 cleanup зависит от отдельного явного решения владельца.
 
-**Status:** Planned; live remote verification и cleanup `NOT RUN`.
+**Status:** Implemented locally; focused и broader non-GUI tests `PASS`.
+Read-only live remote verification подтверждает historical swap во внешнем
+`feature`; external cleanup и CI execution `NOT RUN`.
 
 **Outcome:** Новые editor/cache artifacts и provider-format credentials не могут
 попасть в commit/CI незамеченными; состояние уже опубликованных refs известно.
 
 **DoD:**
 
-1. `.gitignore` и tracked-path hygiene покрывают Nano/Vim/editor swap и другие
-   согласованные transient editor artifacts.
-2. Secret scan или эквивалентный redacted gate запускается в CI и никогда не
-   печатает совпавшее значение.
+1. `.gitignore` и tracked-path policy единого repository-security gate покрывают
+   Nano/Vim/editor swap и другие согласованные transient editor artifacts.
+2. Единый redacted repository-security gate запускается в CI и никогда не
+   печатает совпавшее значение или credential-like часть пути.
 3. Binary handling не создаёт ложное утверждение о полном скане: опасные типы
    либо проверяются безопасно, либо запрещаются path/type policy.
 4. Добавлены synthetic regressions для editor artifact и redacted credential
@@ -268,6 +270,50 @@ cleanup зависит от отдельного явного решения в�
 
 Критерий приёмки: CI отклоняет synthetic swap/credential fixture без раскрытия
 значения, а локальные и live-remote history conclusions явно разделены.
+
+**Evidence (2026-12-01, checkout
+`92f49a201d29c682c02e9f6d2ec628b4d7a2a206` до незакоммиченных изменений
+задачи):**
+
+- Отдельный `scripts/check_git_hygiene.py` удалён: его tracked-path policy
+  перенесена в единый `scripts/scan_secrets.py`. `.gitignore` и этот gate
+  блокируют Vim swap, Nano save, editor backup/temp, OS metadata, opaque
+  archives/documents и executable types.
+- Единый gate проверяет raw bytes text и binary worktree/history blobs,
+  определяет основные opaque/container types текущего tree также по magic
+  signature после переименования и редактирует provider-format значение даже в
+  выводимом пути. `.gitlab-ci.yml` запускает один обязательный
+  `repository-security` validate job.
+- Synthetic focused regressions используют только временные Git repositories:
+  swap отклоняется, provider-shaped credential обнаруживается в binary blob и
+  в reachable history, а captured stdout/stderr не содержит значение. Focused:
+  `/tmp/myowntms-sec004-venv/bin/python -m pytest -q -p no:pytest-qt
+  tests/scripts/test_repository_security_gates.py` — `26 passed`.
+- Broader non-GUI suite в том же venv: `/tmp/myowntms-sec004-venv/bin/python
+  -m pytest -q -p no:pytest-qt tests --ignore=tests/gui` — `166 passed`.
+  `python3 scripts/scan_secrets.py`, `python3 -m compileall -q scripts
+  tests/scripts` и `git diff --check` —
+  **PASS**; текущие worktree и локально reachable history дали 0 secret
+  findings.
+- Cached refs и live remote проверены раздельно. Read-only `git ls-remote
+  --heads origin` показал внешний `feature` на
+  `0eaa60b7f338a8fdd7e3ccbbd59d49a0c679f273`; локальная ancestry-проверка
+  подтверждает, что commit добавления swap
+  `b87efcad7589f21a31a9f30295958892ac805010` является его предком. Значит
+  удалённый из tree `docs/.SESSION_BRIEF_GITLAB_ISSUES.md.swp` присутствует в
+  опубликованной истории. Проверка была read-only: fetch/pull/push и изменение
+  refs не выполнялись.
+- Scanner не обнаружил provider-format credential в swap/history, поэтому
+  автоматический history rewrite не оправдан в рамках LOW finding. Если
+  владелец решит удалить environment metadata из опубликованной истории,
+  отдельный coordination plan: зафиксировать все live heads/tags и affected
+  clones, согласовать окно записи, создать recoverable backup refs, удалить
+  exact path через reviewable `git filter-repo`, повторить gates на всех refs,
+  затем отдельно авторизовать coordinated force-push и re-clone/cache cleanup.
+  Ни один из этих destructive/external шагов не выполнялся.
+- Реальный GitLab CI job и Windows environment — **NOT RUN**. Полная ancestry
+  внешних `dev/main` не загружалась: наличие swap во внешнем remote уже
+  подтверждено веткой `feature` без изменения локального object store.
 
 ## TASK-SEC-006 — privacy-safe export logging
 

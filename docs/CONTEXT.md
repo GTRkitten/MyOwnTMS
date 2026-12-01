@@ -104,10 +104,9 @@ Windows EXE и migration/rollback в текущей сессии отдельн�
 - В исходной рабочей копии эти paths были удалены только из Git index, поэтому
   локальная `dist/data/tms.db` и все 16 файлов вложений там сохранились. В clean
   import runtime/user files не переносились.
-- `scripts/check_git_hygiene.py` проверяет denylist через `git ls-files`; тот же
-  check подключён в `.gitlab-ci.yml`.
-- `scripts/scan_secrets.py` проверяет non-ignored worktree и все reachable Git
-  blobs с path-only redacted output.
+- Единый `scripts/scan_secrets.py` проверяет tracked-path denylist, основные
+  opaque/container signatures, non-ignored worktree и все reachable Git blobs;
+  тот же redacted repository-security gate подключён в `.gitlab-ci.yml`.
 - Clean import был подготовлен без старой `.git`. На 2026-11-30 локальный
   репозиторий находится на ветке `feature`, HEAD —
   `888846dd792996da66b535af66f2b4e70612d43e`, настроен GitHub `origin`; факт
@@ -149,6 +148,22 @@ Windows EXE и migration/rollback в текущей сессии отдельн�
   suite — **PASS**, `140 passed`. Synthetic wrong-hash artifact отклонён pip;
   повторная генерация сохранила byte-identical lock SHA-256.
 - GitLab CI и clean Windows install/build — **NOT RUN**.
+
+### TASK-SEC-005
+
+- `.gitignore` и tracked-path policy единого repository-security gate закрывают
+  Vim/Nano/editor transient, backup/temp и OS metadata. Opaque
+  archive/document и executable types проверяются по path и основным magic
+  signatures, включая переименованный container.
+- Redacted provider-format scan проверяет raw bytes text/binary worktree и всех
+  locally reachable blobs; единый gate запускается обязательным job в GitLab
+  CI и не выводит credential-like часть пути.
+- Synthetic focused security-gate tests — `26 passed`; broader non-GUI suite —
+  `166 passed`. Локальный repository-security scan — **PASS**, 0 findings.
+- Read-only live remote check отдельно от cached refs подтвердил historical
+  swap в опубликованной истории внешнего `feature`. Rewrite/force-push/cleanup
+  не выполнялись и требуют отдельного решения владельца; реальный GitLab CI и
+  Windows — **NOT RUN**.
 
 ### TASK-GL-001
 

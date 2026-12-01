@@ -65,7 +65,6 @@ env PYINSTALLER_CONFIG_DIR=/tmp/myowntms-task-gl007-pyinstaller \
   -l -r -b /tmp/myowntms-task-gl007-dist/MyOwnTMS
 /tmp/myowntms-task-gl007-venv/bin/python -m pytest -q \
   -p no:pytest-qt --ignore=tests/gui
-python3 scripts/check_git_hygiene.py
 python3 scripts/scan_secrets.py
 git diff --check
 ```

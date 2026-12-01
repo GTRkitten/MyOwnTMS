@@ -82,7 +82,8 @@ git diff --check
   `context/*.json` — 4 файла;
 - перечисленные paths удалены только из index; локальная DB и 16 вложений
   подтверждены на месте;
-- `python3 scripts/check_git_hygiene.py` — PASS;
+- tracked-path hygiene check (теперь объединён с redacted secret scan в
+  `scripts/scan_secrets.py`) — PASS;
 - `python3 scripts/scan_secrets.py` — PASS, worktree findings: 0, reachable
   history findings: 0; scanner выводит только тип и путь;
 - `.gitlab-ci.yml` job — NOT RUN (GitLab/runner ещё не развёрнут);
