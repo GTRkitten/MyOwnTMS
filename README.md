@@ -1,6 +1,6 @@
 # MyOwnTMS — локальная TMS с интеграцией GitLab Issues
 
-MyOwnTMS — некоммерческое desktop-приложение для независимого тестировщика.
+MyOwnTMS — desktop-приложение для независимого тестировщика.
 Тест-кейсы и баг-репорты хранятся локально в SQLite, связываются между собой и
 экспортируются в PDF, DOCX и Markdown. Готовые баг-репорты можно явно
 публиковать в приватные проекты GitLab Self-Managed и синхронизировать с ними.
@@ -69,30 +69,8 @@ python -m PyInstaller --noconfirm --clean MyOwnTMS.spec
 Запустите `dist/MyOwnTMS.exe`. Пользовательские данные будут храниться в
 каталоге `data` рядом с EXE; они не встраиваются в сборку.
 
-### Зависимости и lock-файлы
-
-`requirements.in` и `requirements-dev.in` — единственные редактируемые списки
-прямых зависимостей. Сгенерированные `requirements.txt` и
-`requirements-dev.txt` фиксируют полный universal graph для Python 3.10+:
-точные версии, environment markers для Linux/Windows и SHA-256 каждого
-разрешённого package artifact. Обычная установка и CI не требуют `uv` и всегда
-используют `pip --require-hashes`; CI и Windows build дополнительно запрещают
-source distributions через `--only-binary=:all:`.
-
-Для контролируемого обновления установите `uv==0.13.10` в отдельное окружение,
-измените только `*.in`, затем из корня проекта пересоздайте оба snapshot:
-
-```bash
-uv pip compile --universal --python-version 3.10 --generate-hashes --upgrade requirements.in --output-file requirements.txt
-uv pip compile --universal --python-version 3.10 --generate-hashes --upgrade requirements-dev.in --output-file requirements-dev.txt
-```
-
-Проверьте diff обоих lock-файлов, выполните clean install
-`python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.txt`,
-`python -m pip check` и тесты. Обновление dependency graph оформляется отдельным
-reviewable изменением. Rollback — восстановить оба `*.in` и оба сгенерированных
-`*.txt` из предыдущего принятого Git snapshot и повторить clean install; не
-редактируйте lock-файлы вручную.
+Порядок обновления зафиксированных зависимостей описан в
+[`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md).
 
 ## Подключение GitLab
 
@@ -353,6 +331,10 @@ MyOwnTMS/
 
 ## Лицензия и поддержка
 
-Проект создан для личного и некоммерческого использования. Для сообщения об
-ошибке используйте Issues репозитория проекта, не прикладывая runtime-БД,
-пользовательские вложения или токены.
+MyOwnTMS распространяется на условиях [MIT License](LICENSE). Лицензия разрешает
+использование, изменение и интеграцию проекта, в том числе в коммерческие и
+закрытые решения, при сохранении уведомления об авторском праве и текста
+лицензии.
+
+Для сообщения об ошибке используйте Issues репозитория проекта, не прикладывая
+runtime-БД, пользовательские вложения или токены.
