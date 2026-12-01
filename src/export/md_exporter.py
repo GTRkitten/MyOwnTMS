@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import re
 import shutil
-import string
 from pathlib import Path
 from typing import Any, Dict, List
 from urllib.parse import quote
@@ -14,36 +14,41 @@ _IMAGE_SUFFIXES = {
     "image/png": ".png",
 }
 
-# Keeping these characters literal inside a line makes generated Markdown
-# readable even in viewers that do not decode numeric HTML entities. At the
-# start of a line they remain encoded because some Markdown dialects assign
-# structural meaning to them.
-_READABLE_INLINE_PUNCTUATION = frozenset({":", "-"})
+_INLINE_MARKDOWN_MARKERS = frozenset(
+    {"\\", "`", "*", "_", "[", "<", "|", "~"}
+)
+_BLOCK_MARKDOWN_MARKERS = frozenset({"#", ">", "+", "-", "=", ":"})
+_ORDERED_LIST_MARKER = re.compile(r"^( {0,3}\d{1,9})([.)])(?=\s|$)")
+
+
+def _escape_markdown_line(line: str) -> str:
+    """Escape only characters that can turn plain text into Markdown markup."""
+
+    escaped = "".join(
+        f"\\{character}" if character in _INLINE_MARKDOWN_MARKERS else character
+        for character in line
+    )
+
+    first_content = len(escaped) - len(escaped.lstrip(" "))
+    if first_content <= 3 and first_content < len(escaped):
+        marker = escaped[first_content]
+        if marker in _BLOCK_MARKDOWN_MARKERS:
+            escaped = escaped[:first_content] + "\\" + escaped[first_content:]
+
+    ordered_marker = _ORDERED_LIST_MARKER.match(escaped)
+    if ordered_marker:
+        marker_position = len(ordered_marker.group(1))
+        escaped = escaped[:marker_position] + "\\" + escaped[marker_position:]
+
+    return escaped
 
 
 def _literal_markdown_text(value: Any) -> str:
-    """Encode a plain-text field so Markdown renders it literally.
-
-    HTML entities are resolved after Markdown parsing, so encoding
-    Markdown-sensitive ASCII punctuation prevents artifact text from becoming
-    Markdown or raw HTML while retaining the original visible characters.
-    Colons and hyphens inside a line stay readable in the source. Newlines are
-    normalized and represented only by exporter-controlled ``<br>`` elements.
-    """
+    """Return readable, pure Markdown source that renders the value literally."""
 
     text = "" if value is None else str(value)
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    encoded = "".join(
-        character
-        if character in _READABLE_INLINE_PUNCTUATION
-        and index > 0
-        and normalized[index - 1] != "\n"
-        else f"&#{ord(character)};"
-        if character in string.punctuation
-        else character
-        for index, character in enumerate(normalized)
-    )
-    return encoded.replace("\n", "<br>")
+    return "\n".join(_escape_markdown_line(line) for line in normalized.split("\n"))
 
 
 class MDExporter:
@@ -199,10 +204,8 @@ class MDExporter:
                 parts.append(f"Вложение {figure_number} недоступно.\n\n")
                 continue
             parts.append(
-                "<center>\n\n"
                 f"![Рис. {figure_number}]({reference})\n\n"
                 f"Рис. {figure_number}\n\n"
-                "</center>\n\n"
             )
         return "".join(parts)
 

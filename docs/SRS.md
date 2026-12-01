@@ -615,10 +615,10 @@ username, customer filename и artifact content. PDF image loading выполн�
 `TASK-SEC-007` implemented locally. Artifact fields теперь имеют plain-text
 contract: динамические labels используют `Qt.PlainText`, многострочные editors
 не принимают rich text и загружаются через `setPlainText`. Markdown exporter
-пропускает каждое artifact-controlled значение через единую entity-based
-literal boundary; HTML tags, Markdown links и backtick fences остаются видимым
-текстом, а `:` и `-` внутри строки сохраняются как обычные символы.
-PNG/JPEG копируются в sibling assets directory под generated именами,
+использует штатное Markdown-экранирование без HTML entities и HTML tags;
+обычная пунктуация и настоящие переносы строк остаются читаемыми, а HTML tags,
+Markdown links и backtick fences не интерпретируются как разметка. PNG/JPEG
+копируются в sibling assets directory под generated именами,
 а отчёт содержит только relative percent-encoded references без source path и
 customer filename. Focused Markdown tests — `5 passed`; full non-GUI suite —
 `181 passed`. GUI regressions добавлены, но не запущены из-за отсутствующей

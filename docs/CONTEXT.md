@@ -182,8 +182,9 @@ Windows EXE и migration/rollback в текущей сессии отдельн�
 - Artifact fields в viewer/editor GUI имеют единый plain-text contract:
   dynamic labels не auto-detect rich text, многострочные editors принимают и
   загружают только plain text.
-- Markdown export литерализует HTML/Markdown/backtick payloads, сохраняя `:` и
-  `-` в обычном тексте читаемыми символами. Изображения
+- Markdown export использует только Markdown-экранирование без HTML entities и
+  HTML tags; обычная пунктуация и настоящие переносы строк остаются читаемыми.
+  Изображения
   копируются в sibling assets directory и подключаются relative references;
   absolute source paths и customer filenames в отчёт не попадают.
 - Focused Markdown tests — `5 passed`; full non-GUI suite — `181 passed`.

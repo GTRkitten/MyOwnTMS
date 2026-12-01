@@ -1,11 +1,14 @@
 from __future__ import annotations
 
-from html import unescape
+import re
 
 from src.export.md_exporter import MDExporter, _literal_markdown_text
 
 
 HOSTILE_TEXT = "<b>HTML</b> [ссылка](https://example.test) ```\r\nвторая строка"
+HUMAN_PUNCTUATION = (
+    "Текст: точка. запятая, ; ' \" # % ? & / (скобки) BUG-011226-001"
+)
 
 
 def _test_case(**overrides):
@@ -48,24 +51,27 @@ def _bug_report(**overrides):
 def test_literal_markdown_text_preserves_visible_plain_text():
     encoded = _literal_markdown_text(HOSTILE_TEXT)
 
-    assert "<b>" not in encoded
-    assert "[ссылка](" not in encoded
-    assert "```" not in encoded
+    assert not re.search(r"(?<!\\)<b>", encoded)
+    assert not re.search(r"(?<!\\)\[ссылка\]\(", encoded)
+    assert not re.search(r"(?<!\\)`{3}", encoded)
     assert "\r" not in encoded
-    assert unescape(encoded.replace("<br>", "\n")) == HOSTILE_TEXT.replace(
-        "\r\n", "\n"
+    assert "&#" not in encoded
+    assert "<br>" not in encoded
+    assert encoded == (
+        r"\<b>HTML\</b> \[ссылка](https://example.test) \`\`\`"
+        "\nвторая строка"
     )
 
 
-def test_literal_markdown_text_keeps_colons_and_hyphens_readable():
-    encoded = _literal_markdown_text("URL: https://example.test — BUG-011226-001")
+def test_literal_markdown_text_keeps_human_punctuation_readable():
+    encoded = _literal_markdown_text(HUMAN_PUNCTUATION)
 
-    assert "URL:" in encoded
-    assert "https&#58;" not in encoded
+    assert encoded == HUMAN_PUNCTUATION
     assert "BUG-011226-001" in encoded
-    assert "&#45;" not in encoded
-    assert _literal_markdown_text("- list\n: definition").startswith("&#45; list")
-    assert "<br>&#58; definition" in _literal_markdown_text("- list\n: definition")
+    assert not re.search(r"&#(?:\d+|x[0-9a-fA-F]+);", encoded)
+
+    structural = _literal_markdown_text("# heading\n- list\n1. ordered")
+    assert structural == "\\# heading\n\\- list\n1\\. ordered"
 
 
 def test_single_and_combined_exports_literalize_every_artifact_field(tmp_path):
@@ -82,11 +88,14 @@ def test_single_and_combined_exports_literalize_every_artifact_field(tmp_path):
     for path in (test_case_path, bug_path, combined_path):
         content = path.read_text(encoding="utf-8")
         assert HOSTILE_TEXT not in content
-        assert "<b>HTML</b>" not in content
-        assert "[ссылка](https://example.test)" not in content
-        assert "```" not in content
-        assert "&#60;b&#62;HTML&#60;&#47;b&#62;" in content
-        assert "&#96;&#96;&#96;<br>вторая строка" in content
+        assert not re.search(r"(?<!\\)<b>HTML", content)
+        assert not re.search(r"(?<!\\)\[ссылка\]\(https://example\.test\)", content)
+        assert not re.search(r"(?<!\\)`{3}", content)
+        assert not re.search(r"&#(?:\d+|x[0-9a-fA-F]+);", content)
+        assert "<br>" not in content
+        assert "<center>" not in content
+        assert r"\<b>HTML\</b>" in content
+        assert "\\`\\`\\`\nвторая строка" in content
 
 
 def test_markdown_export_copies_images_and_uses_only_relative_references(tmp_path):
@@ -110,6 +119,8 @@ def test_markdown_export_copies_images_and_uses_only_relative_references(tmp_pat
     assert str(source.resolve()) not in content
     assert source.name not in content
     assert "portable%20report_attachments/attachment_001.png" in content
+    assert "<center>" not in content
+    assert "</center>" not in content
     assert copied.read_bytes() == source.read_bytes()
 
 
