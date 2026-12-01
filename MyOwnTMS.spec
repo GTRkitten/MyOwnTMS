@@ -5,8 +5,6 @@
 # CA bundles, GitLab settings, and PAT values must remain external to the EXE.
 PUBLIC_DATA_FILES = [
     ('src/gui/styles', 'gui/styles'),
-    ('MIGRATION_GUIDE.md', '.'),
-    ('README.md', '.'),
 ]
 
 
