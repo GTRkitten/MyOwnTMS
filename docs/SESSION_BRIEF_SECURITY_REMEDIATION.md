@@ -322,7 +322,8 @@ Read-only live remote verification подтверждает historical swap во
 **Dependencies:** `TASK-SEC-003`, чтобы не создавать конфликтующие изменения в
 PDF exporter.
 
-**Status:** Planned; implementation и tests `NOT RUN`.
+**Status:** Implemented locally; focused и broader non-GUI tests `PASS`.
+Packaged Windows behavior `NOT RUN`.
 
 **Outcome:** Export modules не меняют глобальную logging policy и не раскрывают
 absolute paths, usernames или customer filenames в штатной диагностике.
@@ -345,6 +346,29 @@ records; затем non-GUI suite. Никакие реальные attachment pa
 
 Критерий приёмки: captured logs не содержат fixture absolute path или filename,
 при этом безопасный тип/этап ошибки остаётся диагностируемым.
+
+**Evidence (2026-12-01, checkout
+`0a70f516221b8aca41d3f6ee1659d2876cd013d2` до незакоммиченных изменений
+задачи):**
+
+- PDF/DOCX modules больше не вызывают `logging.basicConfig()` и не
+  меняют root logger при импорте. Attachment records содержат
+  только номер вложения, этап и безопасный тип ошибки; raw
+  exception, absolute path, username, filename и artifact content не
+  журналируются.
+- PDF image принудительно загружается внутри защищённого этапа,
+  поэтому parser/file failure не даёт ложную success record. В PDF/DOCX
+  отчёт добавляется понятное сообщение с номером вложения без
+  customer filename/path.
+- Focused source exporter tests: `/tmp/myowntms-sec004-venv/bin/python -m
+  pytest -q -p no:pytest-qt tests/export/test_export_logging.py
+  tests/export/test_pdf_exporter.py` — `9 passed`. Synthetic regressions покрывают
+  PDF/DOCX, single/combined export, success и file error; captured records не
+  содержат fixture path, username, filename и artifact content.
+- Full non-GUI suite: `/tmp/myowntms-sec004-venv/bin/python -m pytest -q -p
+  no:pytest-qt tests --ignore=tests/gui` — `171 passed`. Реальные runtime
+  data/attachments и сеть не использовались. Packaged Windows behavior и
+  CI — **NOT RUN**.
 
 ## Общий Definition of Done
 

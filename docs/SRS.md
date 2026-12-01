@@ -426,7 +426,7 @@ LAN-only формулировки GitLab brief являются историче
 | TASK-SEC-003 | Literal-safe PDF export недоверенного текста | Implemented locally; focused/broader non-GUI tests PASS; GUI/CI/Windows NOT RUN |
 | TASK-SEC-004 | Воспроизводимые и проверяемые dependencies | Implemented locally; clean Linux install/tests PASS; CI/Windows NOT RUN |
 | TASK-SEC-005 | Editor-artifact/history и CI secret gate | Implemented locally; tests PASS; live remote history VERIFIED; cleanup/CI execution NOT RUN |
-| TASK-SEC-006 | Privacy-safe logging экспорта | Planned; см. KR-8 |
+| TASK-SEC-006 | Privacy-safe logging экспорта | Implemented locally; focused/broader non-GUI tests PASS; Windows/CI NOT RUN |
 
 ## Testing and Acceptance Criteria
 
@@ -586,14 +586,16 @@ Scanner не нашёл в нём provider-format credential. Cleanup не вы�
 history rewrite/force-push остаются отдельным координируемым и явно
 авторизуемым решением владельца. Реальный GitLab CI и Windows — **NOT RUN**.
 
-### KR-8: Exporters log absolute attachment paths at DEBUG level
+### KR-8: Privacy-safe export logging
 
-PDF/DOCX exporters настраивают root logging на `DEBUG` при импорте и выводят
-абсолютные пути и имена вложений при success/error. При запуске из source или
-сборе диагностических логов это раскрывает локальную структуру каталогов и
-названия клиентских файлов. Условие устранения: library modules не меняют
-глобальную logging policy, а штатные и ошибочные export logs не содержат
-абсолютных путей или иных чувствительных значений. План: `TASK-SEC-006`.
+`TASK-SEC-006` implemented locally. PDF/DOCX exporters не меняют root
+logging policy при импорте. Success/error records содержат только
+номер вложения, этап и тип ошибки без raw exception, absolute path,
+username, customer filename и artifact content. PDF image loading выполняется
+внутри защищённого parser/file stage, а видимое в отчёте error message
+не раскрывает customer path/filename. Synthetic focused source tests —
+`9 passed`; full non-GUI suite — `171 passed`. Реальные data/attachments и сеть не
+использовались; packaged Windows behavior и CI — **NOT RUN**.
 
 ## Decision Records
 

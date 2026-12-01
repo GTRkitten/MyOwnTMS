@@ -14,8 +14,6 @@ from pathlib import Path
 import logging
 from xml.sax.saxutils import escape
 
-# Настройка логирования
-logging.basicConfig(level=logging.DEBUG, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
 
@@ -252,26 +250,31 @@ class PDFExporter:
                 if attachment['file_type'].startswith('image/'):
                     from reportlab.platypus import Image
                     try:
-                        # attachment['file_path'] уже содержит абсолютный путь
                         file_path = attachment['file_path']
-                        logger.info(f"Попытка загрузки изображения {i}: {attachment['file_name']}")
-                        logger.info(f"Путь к файлу: {file_path}")
-                        logger.info(f"Файл существует: {Path(file_path).exists()}")
+                        logger.info("Загрузка изображения вложения %d", i)
                         
-                        img = Image(file_path, width=12*cm, height=9*cm, hAlign='CENTER')
+                        img = Image(
+                            file_path,
+                            width=12*cm,
+                            height=9*cm,
+                            hAlign='CENTER',
+                            lazy=0,
+                        )
                         elements.append(img)
                         elements.append(Paragraph(f"Рис. {i}", self.styles['CustomCentered']))
                         elements.append(Spacer(1, 0.2*cm))
-                        logger.info(f"Изображение {i} успешно загружено")
+                        logger.info("Изображение вложения %d загружено", i)
                     except Exception as e:
-                        logger.error(f"Ошибка загрузки изображения {attachment['file_name']}: {str(e)}")
-                        logger.error(f"Тип исключения: {type(e).__name__}")
-                        logger.error(f"Путь к файлу: {attachment['file_path']}")
-                        logger.error(f"Файл существует: {Path(attachment['file_path']).exists()}")
-                        elements.append(_artifact_paragraph(
-                            attachment['file_name'],
+                        logger.error(
+                            "Не удалось загрузить изображение вложения %d "
+                            "(тип ошибки: %s)",
+                            i,
+                            type(e).__name__,
+                        )
+                        elements.append(Paragraph(
+                            f"Не удалось загрузить изображение "
+                            f"вложения {i}.",
                             self.styles['CustomNormal'],
-                            prefix="Ошибка загрузки изображения: ",
                         ))
         
         # Строим документ
@@ -440,26 +443,31 @@ class PDFExporter:
                         if attachment['file_type'].startswith('image/'):
                             from reportlab.platypus import Image
                             try:
-                                # attachment['file_path'] уже содержит абсолютный путь
                                 file_path = attachment['file_path']
-                                logger.info(f"Попытка загрузки изображения {i}: {attachment['file_name']}")
-                                logger.info(f"Путь к файлу: {file_path}")
-                                logger.info(f"Файл существует: {Path(file_path).exists()}")
+                                logger.info("Загрузка изображения вложения %d", i)
                                 
-                                img = Image(file_path, width=12*cm, height=9*cm, hAlign='CENTER')
+                                img = Image(
+                                    file_path,
+                                    width=12*cm,
+                                    height=9*cm,
+                                    hAlign='CENTER',
+                                    lazy=0,
+                                )
                                 elements.append(img)
                                 elements.append(Paragraph(f"Рис. {i}", self.styles['CustomCentered']))
                                 elements.append(Spacer(1, 0.2*cm))
-                                logger.info(f"Изображение {i} успешно загружено")
+                                logger.info("Изображение вложения %d загружено", i)
                             except Exception as e:
-                                logger.error(f"Ошибка загрузки изображения {attachment['file_name']}: {str(e)}")
-                                logger.error(f"Тип исключения: {type(e).__name__}")
-                                logger.error(f"Путь к файлу: {attachment['file_path']}")
-                                logger.error(f"Файл существует: {Path(attachment['file_path']).exists()}")
-                                elements.append(_artifact_paragraph(
-                                    attachment['file_name'],
+                                logger.error(
+                                    "Не удалось загрузить изображение вложения %d "
+                                    "(тип ошибки: %s)",
+                                    i,
+                                    type(e).__name__,
+                                )
+                                elements.append(Paragraph(
+                                    f"Не удалось загрузить изображение "
+                                    f"вложения {i}.",
                                     self.styles['CustomNormal'],
-                                    prefix="Ошибка загрузки изображения: ",
                                 ))
             
             # Разделитель между артефактами

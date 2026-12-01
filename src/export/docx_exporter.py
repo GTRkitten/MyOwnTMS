@@ -8,8 +8,6 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from pathlib import Path
 import logging
 
-# Настройка логирования
-logging.basicConfig(level=logging.DEBUG, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
 
@@ -135,11 +133,8 @@ class DOCXExporter:
             for i, attachment in enumerate(bug_report['attachments'], 1):
                 if attachment['file_type'].startswith('image/'):
                     try:
-                        # attachment['file_path'] уже содержит абсолютный путь
                         file_path = attachment['file_path']
-                        logger.info(f"Попытка загрузки изображения {i}: {attachment['file_name']}")
-                        logger.info(f"Путь к файлу: {file_path}")
-                        logger.info(f"Файл существует: {Path(file_path).exists()}")
+                        logger.info("Загрузка изображения вложения %d", i)
                         
                         # Добавляем изображение и центрируем его
                         last_paragraph = self.doc.add_picture(file_path, width=Inches(5.0))
@@ -148,13 +143,17 @@ class DOCXExporter:
                         # Добавляем подпись и центрируем её
                         caption = self.doc.add_paragraph(f"Рис. {i}")
                         caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                        logger.info(f"Изображение {i} успешно загружено")
+                        logger.info("Изображение вложения %d загружено", i)
                     except Exception as e:
-                        logger.error(f"Ошибка загрузки изображения {attachment['file_name']}: {str(e)}")
-                        logger.error(f"Тип исключения: {type(e).__name__}")
-                        logger.error(f"Путь к файлу: {attachment['file_path']}")
-                        logger.error(f"Файл существует: {Path(attachment['file_path']).exists()}")
-                        self.doc.add_paragraph(f"Ошибка загрузки изображения: {attachment['file_name']}")
+                        logger.error(
+                            "Не удалось загрузить изображение вложения %d "
+                            "(тип ошибки: %s)",
+                            i,
+                            type(e).__name__,
+                        )
+                        self.doc.add_paragraph(
+                            f"Не удалось загрузить изображение вложения {i}."
+                        )
         
         self.doc.save(self.output_path)
         return self.output_path
@@ -288,11 +287,8 @@ class DOCXExporter:
                     for i, attachment in enumerate(artifact['attachments'], 1):
                         if attachment['file_type'].startswith('image/'):
                             try:
-                                # attachment['file_path'] уже содержит абсолютный путь
                                 file_path = attachment['file_path']
-                                logger.info(f"Попытка загрузки изображения {i}: {attachment['file_name']}")
-                                logger.info(f"Путь к файлу: {file_path}")
-                                logger.info(f"Файл существует: {Path(file_path).exists()}")
+                                logger.info("Загрузка изображения вложения %d", i)
                                 
                                 # Добавляем изображение и центрируем его
                                 last_paragraph = self.doc.add_picture(file_path, width=Inches(5.0))
@@ -301,13 +297,17 @@ class DOCXExporter:
                                 # Добавляем подпись и центрируем её
                                 caption = self.doc.add_paragraph(f"Рис. {i}")
                                 caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                                logger.info(f"Изображение {i} успешно загружено")
+                                logger.info("Изображение вложения %d загружено", i)
                             except Exception as e:
-                                logger.error(f"Ошибка загрузки изображения {attachment['file_name']}: {str(e)}")
-                                logger.error(f"Тип исключения: {type(e).__name__}")
-                                logger.error(f"Путь к файлу: {attachment['file_path']}")
-                                logger.error(f"Файл существует: {Path(attachment['file_path']).exists()}")
-                                self.doc.add_paragraph(f"Ошибка загрузки изображения: {attachment['file_name']}")
+                                logger.error(
+                                    "Не удалось загрузить изображение вложения %d "
+                                    "(тип ошибки: %s)",
+                                    i,
+                                    type(e).__name__,
+                                )
+                                self.doc.add_paragraph(
+                                    f"Не удалось загрузить изображение вложения {i}."
+                                )
         
         self.doc.save(self.output_path)
         return self.output_path

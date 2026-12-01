@@ -165,6 +165,18 @@ Windows EXE и migration/rollback в текущей сессии отдельн�
   не выполнялись и требуют отдельного решения владельца; реальный GitLab CI и
   Windows — **NOT RUN**.
 
+### TASK-SEC-006
+
+- PDF/DOCX exporters не меняют root logging policy при импорте и не
+  журналируют absolute attachment paths, usernames, customer filenames,
+  artifact content или raw exception text.
+- Success/error diagnostics сохраняют номер вложения, этап и тип
+  ошибки. PDF parser/file failure обрабатывается до success record;
+  видимое в PDF/DOCX сообщение также не содержит customer path/filename.
+- Focused source exporter tests — `9 passed`; full non-GUI suite — `171 passed`.
+  Реальные data/attachments и сеть не использовались; packaged Windows behavior
+  и CI — **NOT RUN**.
+
 ### TASK-GL-001
 
 - Добавлен изолированный pytest-контур с временным data directory; тестовый
